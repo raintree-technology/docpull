@@ -22,6 +22,13 @@ concurrency:
   group: mcp-registry-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  # Telemetry off for every tool the jobs run (ENGINEERING-TOOL-TELEMETRY).
+  DO_NOT_TRACK: "1"
+  GH_TELEMETRY: "0"
+  NEXT_TELEMETRY_DISABLED: "1"
+  TURBO_TELEMETRY_DISABLED: "1"
+
 jobs:
   publish:
     runs-on: ubuntu-24.04
