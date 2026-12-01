@@ -1,0 +1,26 @@
+{
+  "artifacts": [],
+  "contract_version": "acquisition.run.v1",
+  "current_run_record_count": 0,
+  "failure_count": 0,
+  "finished_at": "2026-12-01T03:08:41.446610+00:00",
+  "request_id": "request_9115dd44120c6b52342a8040",
+  "run_id": "run_952e9270e9b57fdea826785c",
+  "schema_version": 1,
+  "started_at": "2026-12-01T03:08:41.430486+00:00",
+  "stats": {
+    "bytes_downloaded": 0,
+    "duration_seconds": 0.0,
+    "files_saved": 0,
+    "pages_deduplicated": 0,
+    "pages_failed": 0,
+    "pages_fetched": 0,
+    "pages_filtered": 0,
+    "pages_skipped": 0,
+    "success_rate": 0.0,
+    "urls_discovered": 0
+  },
+  "status": "failed",
+  "warning_count": 0,
+  "workflow": "crawl"
+}

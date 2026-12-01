@@ -1,0 +1,26 @@
+{
+  "aggregate_sha256": "0ca63dc551d96bb48676696275fa23c172b4958da0f455dfedbf94419e616570",
+  "contract_version": "artifact.manifest.v1",
+  "entries": [
+    {
+      "bytes": 683,
+      "media_type": "application/json",
+      "name": "current_run_manifest",
+      "path": "current-run.manifest.json",
+      "role": "manifest",
+      "sha256": "ce93f45b701248e37ae90ab8e8a4293a209e050d114eee6f290e3ba72852693b"
+    },
+    {
+      "bytes": 894,
+      "media_type": "application/json",
+      "name": "workflow_request",
+      "path": "workflow.request.json",
+      "role": "workflow_output",
+      "sha256": "f26a08a2b75c6c75d538e3feda2cf3435fceb0c2e0679ca5ba2b0538f1abf840"
+    }
+  ],
+  "hash_algorithm": "sha256",
+  "pack_id": "pack_ad9714fbf84d9191347cc0ee",
+  "run_id": "run_952e9270e9b57fdea826785c",
+  "schema_version": 1
+}

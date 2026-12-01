@@ -1,0 +1,43 @@
+{
+  "budget": {
+    "maximum_paid_cost_usd": null
+  },
+  "contract_version": "workflow.request.v1",
+  "input": {
+    "url": "skills install --help"
+  },
+  "options": {
+    "emit_chunks": false,
+    "format": "markdown",
+    "max_depth": 5,
+    "max_pages": null,
+    "max_retries": 3,
+    "profile": "rag"
+  },
+  "output": {
+    "directory": "/Users/mb1/Code/raintree/docpull/docs"
+  },
+  "replay": {
+    "browser_enabled": false,
+    "configuration": {
+      "emit_chunks": false,
+      "format": "markdown",
+      "max_depth": 5,
+      "max_pages": null,
+      "max_retries": 3,
+      "profile": "rag"
+    },
+    "local_first": true,
+    "paid_routes_enabled": false
+  },
+  "request_id": "request_9115dd44120c6b52342a8040",
+  "schema_version": 1,
+  "source_policy": {
+    "allowed_schemes": [
+      "https"
+    ],
+    "local_first": true,
+    "robots": "respect"
+  },
+  "workflow": "crawl"
+}

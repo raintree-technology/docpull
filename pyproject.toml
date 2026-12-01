@@ -219,7 +219,7 @@ where = ["src"]
 include = ["docpull*"]
 
 [tool.setuptools.package-data]
-docpull = ["py.typed", "fixtures/*.json", "schemas/*.schema.json"]
+docpull = ["py.typed", "fixtures/*.json", "schemas/*.schema.json", "skills/*.md"]
 
 [tool.uv]
 # unstructured caps filelock below 4, which leaves the locked dev environment on

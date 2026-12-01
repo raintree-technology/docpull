@@ -71,6 +71,13 @@ Add `--toolset project` or `--toolset packs` (repeat or comma-separate) for more
 tools; the default is `all`. Project writes stay off unless you pass
 `--allow-project-writes`. See [MCP server](#mcp-server) for HTTP and the full list.
 
+Without MCP, install the agent skill so Claude Code, Codex or Cursor answer from
+the lock through the CLI:
+
+```bash
+docpull skills install              # all three; --agent claude|codex|cursor for one
+```
+
 ## Ready-made packs
 
 Popular sources are prebuilt in the signed public

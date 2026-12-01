@@ -1,0 +1,144 @@
+{
+  "artifact_manifest": "artifact.manifest.json",
+  "budget_usage": {
+    "blocked_actions": [],
+    "cache_hit_count": 0,
+    "estimated_usd": 0.0,
+    "http_request_count": 0,
+    "limit_usd": 0.0,
+    "local_browser_seconds": 0.0,
+    "paid_request_count": 0
+  },
+  "compatibility_artifacts": {
+    "current_run_manifest": "current-run.manifest.json"
+  },
+  "contract_version": "workflow.result.v1",
+  "data": {
+    "current_run_manifest": {
+      "artifacts": [],
+      "contract_version": "acquisition.run.v1",
+      "current_run_record_count": 0,
+      "failure_count": 0,
+      "finished_at": "2026-12-01T03:08:41.446610+00:00",
+      "request_id": "request_9115dd44120c6b52342a8040",
+      "run_id": "run_952e9270e9b57fdea826785c",
+      "schema_version": 1,
+      "started_at": "2026-12-01T03:08:41.430486+00:00",
+      "stats": {
+        "bytes_downloaded": 0,
+        "duration_seconds": 0.0,
+        "files_saved": 0,
+        "pages_deduplicated": 0,
+        "pages_failed": 0,
+        "pages_fetched": 0,
+        "pages_filtered": 0,
+        "pages_skipped": 0,
+        "success_rate": 0.0,
+        "urls_discovered": 0
+      },
+      "status": "failed",
+      "warning_count": 0,
+      "workflow": "crawl"
+    },
+    "partial_success": false
+  },
+  "failures": [],
+  "finished_at": "2026-12-01T03:08:41.446610+00:00",
+  "hashes": {
+    "artifact_manifest": {
+      "algorithm": "sha256",
+      "digest": "440ac569e6f5d8cf07aa23c688af2f6e516c1829e3d5d3e7cf8d3fd7b565f799"
+    },
+    "current_run_manifest": {
+      "algorithm": "sha256",
+      "digest": "ce93f45b701248e37ae90ab8e8a4293a209e050d114eee6f290e3ba72852693b"
+    },
+    "pack": {
+      "algorithm": "sha256",
+      "digest": "0ca63dc551d96bb48676696275fa23c172b4958da0f455dfedbf94419e616570"
+    },
+    "request": {
+      "algorithm": "sha256",
+      "digest": "f26a08a2b75c6c75d538e3feda2cf3435fceb0c2e0679ca5ba2b0538f1abf840"
+    }
+  },
+  "pack_identity": {
+    "aggregate_sha256": "0ca63dc551d96bb48676696275fa23c172b4958da0f455dfedbf94419e616570",
+    "pack_id": "pack_ad9714fbf84d9191347cc0ee",
+    "workflow": "crawl"
+  },
+  "progress_events": [
+    {
+      "event_id": "event_aa2691e60b592fee4adc6dc4",
+      "message": "Started crawl",
+      "metadata": {},
+      "phase": "run",
+      "status": "started",
+      "timestamp": "2026-12-01T03:08:41.430486+00:00"
+    },
+    {
+      "event_id": "event_2107527ba0cf9d185ed5fe50",
+      "message": "Discovering URLs from skills install --help",
+      "metadata": {},
+      "phase": "discovery",
+      "status": "progress",
+      "timestamp": "2026-12-01T03:08:41.433368+00:00"
+    },
+    {
+      "event_id": "event_8f3476522f30cc1f071e1d97",
+      "message": "Discovered 0 URLs",
+      "metadata": {},
+      "phase": "discovery",
+      "status": "progress",
+      "timestamp": "2026-12-01T03:08:41.434278+00:00",
+      "total": 0
+    },
+    {
+      "event_id": "event_f618a99f847df91db0eba5b9",
+      "message": "Completed crawl",
+      "metadata": {},
+      "phase": "run",
+      "status": "completed",
+      "timestamp": "2026-12-01T03:08:41.446610+00:00"
+    }
+  ],
+  "replay_configuration": {
+    "browser_enabled": false,
+    "configuration": {
+      "emit_chunks": false,
+      "format": "markdown",
+      "max_depth": 5,
+      "max_pages": null,
+      "max_retries": 3,
+      "profile": "rag"
+    },
+    "local_first": true,
+    "paid_routes_enabled": false
+  },
+  "request_id": "request_9115dd44120c6b52342a8040",
+  "run_identity": {
+    "current_run_manifest": "current-run.manifest.json",
+    "request_id": "request_9115dd44120c6b52342a8040",
+    "run_id": "run_952e9270e9b57fdea826785c",
+    "scheduler": null
+  },
+  "schema_version": 1,
+  "started_at": "2026-12-01T03:08:41.430486+00:00",
+  "status": "failed",
+  "summary": {
+    "bytes_downloaded": 0,
+    "current_run_record_count": 0,
+    "duration_seconds": 0.0,
+    "files_saved": 0,
+    "pages_deduplicated": 0,
+    "pages_failed": 0,
+    "pages_fetched": 0,
+    "pages_filtered": 0,
+    "pages_skipped": 0,
+    "success_rate": 0.0,
+    "urls_discovered": 0,
+    "usable_output": false
+  },
+  "warnings": [],
+  "workflow": "crawl"
+}
