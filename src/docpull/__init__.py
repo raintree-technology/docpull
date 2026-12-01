@@ -1,4 +1,4 @@
-"""DocPull — reproducible context dependencies for AI agents.
+"""DocPull: web context for AI agents. Fetch, lock, cite, and track changes to public web sources.
 
 The public SDK is loaded lazily. Importing :mod:`docpull` is common to every
 CLI command and Python submodule import, so the package root must not eagerly

@@ -8,9 +8,15 @@
 
 **Active open-source project · MIT License**
 
-DocPull turns changing public web sources into cited, reproducible context for AI
-agents and retrieval pipelines. Use it when your application needs to know which
-sources it used, whether they changed, and how to rebuild the same context later.
+**Web context for AI agents.** DocPull fetches any public web source, locks exactly
+what it fetched, serves agents cited passages from that locked copy, and tells you
+when a change upstream breaks something an agent already cited.
+
+A source can be a docs site, a pricing or product page, a changelog, a policy, a
+feed, a GitHub repo, an npm or PyPI package, a paper, a standard, a dataset, or a
+local PDF. Use DocPull when an agent's answers depend on the live web and you need
+to know which pages it used, whether they changed, and how to rebuild the same
+context later.
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![PyPI version](https://img.shields.io/pypi/v/docpull.svg?label=package)](https://pypi.org/project/docpull/)
@@ -24,16 +30,20 @@ Five commands cover the daily loop:
 
 ```bash
 pip install docpull
-docpull init stripe-docs && docpull add https://docs.stripe.com   # 1. declare sources
+docpull init payments-context                                     # 1. declare sources
+docpull add docs.stripe.com stripe.com/pricing npm:stripe github.com/stripe/stripe-node
 docpull sync                                                      # 2. fetch and lock
 docpull query "retry policy" --max-tokens 4000 > answer.json      # 3. cited passages
 docpull impact answer.json                                        # 4. did a change break them?
 docpull ci                                                        # 5. gate freshness and quality
 ```
 
+`docpull add` works out what each input is: a site, a page, a package, a repo, a
+paper (`doi:` or arXiv), a feed, an OpenAPI spec, or a PDF.
+
 | Command | What it does |
 | --- | --- |
-| `init` / `add` | Create `docpull.yaml` and declare URL, alias, or typed sources. |
+| `init` / `add` | Create `docpull.yaml` and declare web pages, sites, packages, repos, papers, feeds, or files. |
 | `sync` | Fetch sources into a new run and pin `.docpull/context.lock.json`. |
 | `query` | Return deduplicated passages from locked archives with a token budget and exact source spans. |
 | `impact` | Report saved citations that a later source change made stale, contradicted, or broken. |
@@ -61,6 +71,21 @@ Add `--toolset project` or `--toolset packs` (repeat or comma-separate) for more
 tools; the default is `all`. Project writes stay off unless you pass
 `--allow-project-writes`. See [MCP server](#mcp-server) for HTTP and the full list.
 
+## Ready-made packs
+
+Popular sources are prebuilt in the signed public
+[registry](https://github.com/raintree-technology/docpull-registry). A pack is a
+recipe: source URLs, pinned pages, and content hashes, never content. DocPull
+fetches the pages on your machine and reports which still match:
+
+```bash
+export DOCPULL_REGISTRY_PUBLIC_KEY=k2wv0zPUlj88D66zXXQD86Knnt66MoJN2ztFitdDg00=
+docpull add stripe@latest
+```
+
+Packs rebuild daily from [`registry/catalog.yaml`](registry/catalog.yaml); a new
+version appears only when the pages changed.
+
 ## GitHub Action
 
 Check saved citations on every pull request. The action runs `docpull ci`, keeps
@@ -83,8 +108,14 @@ See [Context CI](docs/context-ci.md#github-actions) for inputs and outputs.
 
 - **Reproduce agent context.** Stable IDs, hashes, manifests, and lockfiles show which
   source versions produced an answer or artifact.
-- **Detect source drift.** Sync and diff documentation, product pages, policies,
-  feeds, repositories, packages, standards, and local documents.
+- **Detect web drift.** Sync and diff docs, product and pricing pages, changelogs,
+  policies, feeds, repositories, packages, standards, and local documents.
+- **Catch stale citations.** `docpull impact` marks each saved citation valid, stale,
+  contradicted, or broken; on a controlled
+  [benchmark](bench/results/stale-citations/REPORT.md) it caught every changed
+  fact that a cache-only agent would have kept serving.
+- **Keep web text from steering agents.** Query results withhold passages that
+  match prompt-injection patterns and say how many were withheld.
 - **Keep evidence inspectable.** Markdown, NDJSON, SQLite, citations, and provenance
   sidecars remain readable without a hosted service.
 - **Choose the downstream surface.** Export context for agent clients, vector import,

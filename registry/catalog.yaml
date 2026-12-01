@@ -2,8 +2,36 @@
 # Recipes carry sources, pinned page URLs, and content hashes, never content.
 # Consumers install with `docpull add <name>@latest` and fetch pages themselves,
 # so robots rules and source rights apply on their side too.
-# Keep max_pages modest: this crawls third-party sites once a day.
+# Keep max_pages modest: this crawls third-party sites once a day. Use
+# `single: true` for one page (pricing, terms, changelogs) instead of a crawl.
 packs:
+  # Pricing, terms, and changelogs
+  - name: stripe-pricing
+    description: Stripe pricing page
+    sources:
+      - url: https://stripe.com/pricing
+        single: true
+  - name: anthropic-pricing
+    description: Claude plans and API pricing
+    sources:
+      - url: https://www.anthropic.com/pricing
+        single: true
+  - name: vercel-pricing
+    description: Vercel plans and usage pricing
+    sources:
+      - url: https://vercel.com/pricing
+        single: true
+  - name: aws-service-terms
+    description: AWS Service Terms
+    sources:
+      - url: https://aws.amazon.com/service-terms/
+        single: true
+  - name: github-changelog
+    description: GitHub product changelog, latest entries
+    sources:
+      - url: https://github.blog/changelog/
+        max_pages: 50
+  # Developer documentation
   - name: stripe
     description: Stripe payments, billing, API, and SDK documentation
     sources:

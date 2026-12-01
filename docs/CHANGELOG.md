@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [6.11.0] - 2026-11-30
 
+### Changed
+
+- DocPull is positioned as web context for AI agents, not a docs fetcher: README,
+  package metadata, MCP registry entry, and plugin manifests now describe any
+  public web source (pricing and product pages, changelogs, policies, packages,
+  repos, papers) alongside documentation sites.
+
 ### Added
 
 - `docpull query` and MCP `context_query` withhold passages that match a
@@ -32,8 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bare domains, and OpenAPI, feed, and PDF URLs. It prints the detected type.
 - `docpull registry build CATALOG --out DIR` syncs a catalog of public packs and
   publishes changed recipes into a registry directory, signed with `--key`.
-  `registry/catalog.yaml` seeds 20 packs; `.github/workflows/registry-rebuild.yml`
-  rebuilds them daily.
+  `registry/catalog.yaml` seeds 25 packs: docs sites plus pricing, terms, and
+  changelog pages (`single: true` fetches one page instead of crawling).
+  `.github/workflows/registry-rebuild.yml` rebuilds them daily.
 - Stale-citation benchmark (`docpull-bench stale-citations`): on a controlled
   corpus, measures how many saved citations go stale unnoticed with no lock,
   page-hash checks, and `docpull impact`. Results in

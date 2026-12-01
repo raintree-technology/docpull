@@ -8,8 +8,9 @@
 
 # DocPull agent plugin
 
-**Active plugin for developers using Codex or Claude Code.** Pull static and
-server-rendered public web sources into an agent's local context with citations.
+**Active plugin for developers using Codex or Claude Code.** Web context for your
+agent: fetch public web sources (docs sites, pricing and product pages, changelogs,
+policies, packages, repos), lock them locally, and answer with citations.
 
 DocPull aligns core workflows across CLI, Python SDK, and MCP, with each surface
 optimized for its user. See the [Surface Contract](../docs/surface-contract.md)

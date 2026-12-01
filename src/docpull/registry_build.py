@@ -49,6 +49,8 @@ class CatalogSource(BaseModel):
     url: str
     name: str | None = None
     max_pages: int = Field(DEFAULT_MAX_PAGES, ge=1, le=5000)
+    # Fetch exactly this page (pricing pages, terms, changelogs) instead of crawling the site.
+    single: bool = False
 
     model_config = {"extra": "forbid"}
 
@@ -125,7 +127,14 @@ def build_pack(pack: CatalogPack, workdir: Path, version: str) -> Recipe:
     try:
         init_project(name=pack.name, root=workdir)
         for source in pack.sources:
-            add_source(source.url, name=source.name, discover=True, max_pages=source.max_pages, root=workdir)
+            add_source(
+                source.url,
+                name=source.name,
+                discover=not source.single,
+                single=True if source.single else None,
+                max_pages=source.max_pages,
+                root=workdir,
+            )
         run_id = f"registry_{version.replace('.', '_').replace('-', '_')}"
         # Pin the discovered page set so consumers fetch exactly the published pages.
         result = sync_project(root=workdir, run_id=run_id, update_discovery=True)
@@ -133,7 +142,16 @@ def build_pack(pack: CatalogPack, workdir: Path, version: str) -> Recipe:
         raise RegistryError(f"{pack.name}: {err}") from err
     if result.get("status") not in {"success", "partial"}:
         raise RegistryError(f"{pack.name}: sync finished with status {result.get('status')}")
-    return export_recipe(workdir, pack.name, version, pack.description)
+    recipe = export_recipe(workdir, pack.name, version, pack.description)
+    # Single-page sources pin their own URL, so consumers fetch that page and nothing else.
+    single_urls = {source.url for source in pack.sources if source.single}
+    pinned = [
+        s.model_copy(update={"discovered_urls": [s.url]})
+        if s.url in single_urls and not s.discovered_urls
+        else s
+        for s in recipe.sources
+    ]
+    return recipe.model_copy(update={"sources": pinned})
 
 
 def build_registry(

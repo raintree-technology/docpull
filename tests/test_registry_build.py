@@ -102,3 +102,22 @@ def test_shipped_catalog_is_valid_and_cli_builds(tmp_path: Path) -> None:
     bad = tmp_path / "bad.yaml"
     bad.write_text("packs:\n  - name: Bad Name\n    sources: []\n", encoding="utf-8")
     assert main(["registry", "build", str(bad), "--out", str(tmp_path / "out")]) == 1
+
+
+def test_single_catalog_source_pins_only_its_url(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = _install_site(
+        monkeypatch,
+        {
+            "https://p.example.com/pricing": "Pro plan costs $20 per month.",
+            "https://p.example.com/other": "x",
+        },
+    )
+    pack = CatalogPack.model_validate(
+        {"name": "pricing", "sources": [{"url": "https://p.example.com/pricing", "single": True}]}
+    )
+    recipe = build_pack(pack, tmp_path / "work", "2026.11.30")
+    assert recipe.sources[0].discovered_urls == ["https://p.example.com/pricing"]
+    assert list(recipe.expected[recipe.sources[0].name]) == ["https://p.example.com/pricing"]
+    assert "https://p.example.com/other" not in seen.urls
+    # A consumer's project source fetches the pinned page, not a crawl.
+    assert recipe.sources[0].project_source().discovered_urls == ["https://p.example.com/pricing"]

@@ -1,7 +1,7 @@
 {
   "name": "@raintree-technology/docpull-sdk",
   "version": "6.11.0",
-  "description": "TypeScript SDK for reading docpull context packs and running the docpull CLI",
+  "description": "TypeScript SDK for DocPull web context: read locked context packs and run the docpull CLI",
   "license": "MIT",
   "type": "module",
   "main": "dist/index.js",

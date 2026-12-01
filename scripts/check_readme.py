@@ -19,7 +19,7 @@ def main() -> None:
         raise SystemExit(f"README.md is missing required project sections: {missing}")
     if sum(line.startswith("# ") for line in text.splitlines()) != 1:
         raise SystemExit("README.md must contain exactly one H1")
-    if text.index("pip install docpull") > text.index("docpull init stripe-docs"):
+    if text.index("pip install docpull") > text.index("docpull init "):
         raise SystemExit("README.md must install DocPull before the primary command")
     for relative in ("plugin/README.md", "sdk/js/README.md", "docs/cli-recipes.md"):
         if not (ROOT / relative).is_file():
