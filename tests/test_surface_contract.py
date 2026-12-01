@@ -21,6 +21,7 @@ from docpull.surface import (
     PRUNED_PACKAGE_EXTRAS,
     PRUNED_SDK_EXPORTS,
     PUBLIC_CLI_COMMAND_NAMES,
+    PUBLIC_CLI_COMMANDS,
     PUBLIC_CONTEXT_PACK_EXPORTS,
     PUBLIC_MCP_TOOLS,
     PUBLIC_PACK_SUBCOMMANDS,
@@ -81,23 +82,37 @@ def test_provider_specific_aliases_are_not_bundled_sources() -> None:
     assert set(BUILTIN_SOURCES).isdisjoint(PRUNED_BUILTIN_SOURCE_ALIASES)
 
 
-def test_documented_cli_workflows_remain_dispatched() -> None:
+def _listed_commands(text: str) -> set[str]:
+    return {line.split()[0] for line in text.splitlines() if line.startswith("  ") and line.split()}
+
+
+def test_documented_cli_workflows_remain_dispatched(capsys: pytest.CaptureFixture[str]) -> None:
     cli_source = (ROOT / "src/docpull/cli.py").read_text(encoding="utf-8")
     help_text = create_parser().format_help()
-    help_lines = help_text.splitlines()
-    start = help_lines.index("Subcommands:") + 1
-    help_commands: set[str] = set()
-    for line in help_lines[start:]:
-        if line.startswith("  ") and line.split():
-            help_commands.add(line.split()[0])
+    root_block = help_text.split("\nCore:\n", 1)[1]
+    root_commands = _listed_commands(root_block)
 
-    for workflow in PUBLIC_CLI_COMMAND_NAMES:
-        assert f'"{workflow}"' in cli_source
-        assert workflow in help_commands
+    assert _cli_exit_code(["help", "--all"]) == 0
+    all_help = capsys.readouterr().out
+    all_commands = _listed_commands(all_help)
+    builders_block = all_help.split("Pack builders", 1)[1]
+
+    for command in PUBLIC_CLI_COMMANDS:
+        assert f'"{command.name}"' in cli_source
+        assert command.name in all_commands
+        if command.pack_kind:
+            # Grouped under ``pack build <kind>``; the top-level alias still routes.
+            assert command.name not in root_commands
+            assert command.name in builders_block
+        elif command.tier in {"core", "packs"}:
+            assert command.name in root_commands
+        else:
+            assert command.name not in root_commands
 
     for workflow in PRUNED_CLI_COMMANDS:
         assert f'raw_argv[0] == "{workflow}"' not in cli_source
-        assert workflow not in help_commands
+        assert workflow not in root_commands
+        assert workflow not in all_commands
 
     assert LEGACY_BROWSER_RUNNER not in cli_source
     assert LEGACY_BROWSER_RENDERER not in cli_source
@@ -118,6 +133,17 @@ def test_public_cli_workflow_help_is_routable(capsys: pytest.CaptureFixture[str]
         assert _cli_exit_code([command, "--help"]) == 0, command
 
         capsys.readouterr()
+
+
+def test_pack_build_routes_every_kind(capsys: pytest.CaptureFixture[str]) -> None:
+    for command in PUBLIC_CLI_COMMANDS:
+        if command.pack_kind:
+            assert _cli_exit_code(["pack", "build", command.pack_kind, "--help"]) == 0, command.name
+            assert f"docpull {command.name}" in capsys.readouterr().out
+    assert _cli_exit_code(["pack", "build"]) == 0
+    assert "Kinds:" in capsys.readouterr().out
+    assert _cli_exit_code(["pack", "build", "nope"]) == 2
+    assert "unknown kind" in capsys.readouterr().err
 
 
 def test_pack_help_matches_public_contract() -> None:

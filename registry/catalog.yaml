@@ -1,0 +1,114 @@
+# Public packs rebuilt daily by .github/workflows/registry-rebuild.yml.
+# Recipes carry sources, pinned page URLs, and content hashes, never content.
+# Consumers install with `docpull add <name>@latest` and fetch pages themselves,
+# so robots rules and source rights apply on their side too.
+# Keep max_pages modest: this crawls third-party sites once a day. Use
+# `single: true` for one page (pricing, terms, changelogs) instead of a crawl.
+packs:
+  # Pricing, terms, and changelogs
+  - name: stripe-pricing
+    description: Stripe pricing page
+    sources:
+      - url: https://stripe.com/pricing
+        single: true
+  - name: anthropic-pricing
+    description: Claude plans and API pricing
+    sources:
+      - url: https://www.anthropic.com/pricing
+        single: true
+  - name: vercel-pricing
+    description: Vercel plans and usage pricing
+    sources:
+      - url: https://vercel.com/pricing
+        single: true
+  - name: aws-service-terms
+    description: AWS Service Terms
+    sources:
+      - url: https://aws.amazon.com/service-terms/
+        single: true
+  - name: github-changelog
+    description: GitHub product changelog, latest entries
+    sources:
+      - url: https://github.blog/changelog/
+        max_pages: 50
+  # Developer documentation
+  - name: stripe
+    description: Stripe payments, billing, API, and SDK documentation
+    sources:
+      - url: https://docs.stripe.com
+  - name: react
+    description: Official React documentation and API reference
+    sources:
+      - url: https://react.dev
+  - name: nextjs
+    description: Next.js framework documentation
+    sources:
+      - url: https://nextjs.org/docs
+  - name: openai
+    description: OpenAI API guides and reference
+    sources:
+      - url: https://platform.openai.com/docs
+  - name: anthropic
+    description: Claude API and Claude Code documentation
+    sources:
+      - url: https://docs.anthropic.com
+  - name: postgres
+    description: Current PostgreSQL documentation
+    sources:
+      - url: https://www.postgresql.org/docs/current
+  - name: rust-book
+    description: The Rust Programming Language book
+    sources:
+      - url: https://doc.rust-lang.org/book/
+  - name: kubernetes
+    description: Kubernetes concepts, tasks, and reference
+    sources:
+      - url: https://kubernetes.io/docs
+  - name: terraform
+    description: Terraform language and CLI documentation
+    sources:
+      - url: https://developer.hashicorp.com/terraform/docs
+  - name: python
+    description: Python 3 standard library and language reference
+    sources:
+      - url: https://docs.python.org/3/
+  - name: fastapi
+    description: FastAPI documentation
+    sources:
+      - url: https://fastapi.tiangolo.com
+  - name: django
+    description: Django documentation
+    sources:
+      - url: https://docs.djangoproject.com/en/stable/
+  - name: tailwindcss
+    description: Tailwind CSS documentation
+    sources:
+      - url: https://tailwindcss.com/docs
+  - name: vercel
+    description: Vercel platform documentation
+    sources:
+      - url: https://vercel.com/docs
+  - name: supabase
+    description: Supabase documentation
+    sources:
+      - url: https://supabase.com/docs
+  - name: cloudflare-workers
+    description: Cloudflare Workers documentation
+    sources:
+      - url: https://developers.cloudflare.com/workers/
+  - name: github-actions
+    description: GitHub Actions documentation
+    sources:
+      - url: https://docs.github.com/en/actions
+  - name: docker
+    description: Docker documentation
+    sources:
+      - url: https://docs.docker.com
+  - name: mcp
+    description: Model Context Protocol specification and docs
+    sources:
+      - url: https://modelcontextprotocol.io
+  - name: bun
+    description: Bun runtime documentation
+    sources:
+      - url: https://bun.sh/docs

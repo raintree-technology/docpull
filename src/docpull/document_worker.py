@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from pathlib import Path
 from typing import TypedDict, cast
 from urllib.parse import unquote, urlparse
@@ -17,6 +16,7 @@ from .document_parse import (
     _reject_nonstandard_json_constant,
     parse_one_document,
 )
+from .document_parse import _write_private_bytes as _write_private
 
 
 class _WorkerRequest(TypedDict):
@@ -123,14 +123,6 @@ def _read_request(path: Path) -> _WorkerRequest:
 def _source_title(source_url: str) -> str | None:
     filename = Path(unquote(urlparse(source_url).path)).stem.strip()
     return filename or None
-
-
-def _write_private(path: Path, content: bytes) -> None:
-    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    if hasattr(os, "fchmod"):
-        os.fchmod(descriptor, 0o600)
-    with os.fdopen(descriptor, "wb") as stream:
-        stream.write(content)
 
 
 if __name__ == "__main__":

@@ -208,7 +208,7 @@ def test_feed_pack_accepts_mislabeled_octet_stream_feed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     class FeedHandler(BaseHTTPRequestHandler):
-        def do_GET(self) -> None:  # noqa: N802
+        def do_GET(self) -> None:
             body = _rss_fixture().encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/octet-stream")

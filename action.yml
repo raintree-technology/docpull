@@ -1,0 +1,117 @@
+name: DocPull Context CI
+description: >-
+  Check that the context your agents cite still holds. Runs `docpull ci`, posts one
+  sticky pull-request comment ("3 cited claims changed upstream"), and fails the job
+  on a hard gate.
+author: Raintree Technology
+branding:
+  icon: lock
+  color: green
+
+inputs:
+  path:
+    description: DocPull project root or context pack directory.
+    default: .
+  docpull-version:
+    description: DocPull version to install from PyPI.
+    default: "6.11.0"
+  extras:
+    description: Optional extras, for example `vectors` for semantic citation checks.
+    default: ""
+  python-version:
+    description: Python version for setup-python.
+    default: "3.12"
+  sync:
+    description: Refetch sources before checking (`docpull ci --sync`). Needs network access.
+    default: "false"
+  args:
+    description: Extra arguments for `docpull ci`, for example `--citations answers.json --max-stale-citations 0`.
+    default: ""
+  comment:
+    description: Post or update a pull-request comment with the result.
+    default: "true"
+  fail-on-gate:
+    description: Fail the job when a hard gate fails.
+    default: "true"
+  github-token:
+    description: "Token used to post the comment. Needs `pull-requests: write`."
+    default: ${{ github.token }}
+
+outputs:
+  passed:
+    description: "`true` when every hard gate passed."
+    value: ${{ steps.ci.outputs.passed }}
+  comment-file:
+    description: Path to the rendered Markdown comment.
+    value: ${{ steps.ci.outputs.comment-file }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install DocPull
+      shell: bash
+      env:
+        DOCPULL_VERSION: ${{ inputs.docpull-version }}
+        DOCPULL_EXTRAS: ${{ inputs.extras }}
+      run: |
+        spec="docpull"
+        if [ -n "$DOCPULL_EXTRAS" ]; then spec="docpull[$DOCPULL_EXTRAS]"; fi
+        python -m pip install --disable-pip-version-check "${spec}==${DOCPULL_VERSION}"
+
+    - name: Run Context CI
+      id: ci
+      shell: bash
+      env:
+        CI_PATH: ${{ inputs.path }}
+        CI_SYNC: ${{ inputs.sync }}
+        CI_ARGS: ${{ inputs.args }}
+      run: |
+        comment_file="$RUNNER_TEMP/docpull-context-ci.md"
+        sync_flag=()
+        if [ "$CI_SYNC" = "true" ]; then sync_flag=(--sync); fi
+        # Word-split args on purpose; inputs come from the workflow author, not the PR.
+        set +e
+        # shellcheck disable=SC2086
+        docpull ci "$CI_PATH" "${sync_flag[@]}" --comment-out "$comment_file" $CI_ARGS
+        status=$?
+        set -e
+        if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then
+          echo "::error::docpull ci exited with $status"
+          exit "$status"
+        fi
+        if [ ! -s "$comment_file" ]; then
+          printf '<!-- docpull-context-ci -->\n### ❌ DocPull: Context CI could not run\n' > "$comment_file"
+        fi
+        passed=$([ "$status" -eq 0 ] && echo true || echo false)
+        echo "passed=$passed" >> "$GITHUB_OUTPUT"
+        echo "comment-file=$comment_file" >> "$GITHUB_OUTPUT"
+        cat "$comment_file" >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Post pull-request comment
+      if: inputs.comment == 'true' && github.event.pull_request.number != ''
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        REPO: ${{ github.repository }}
+        COMMENT_FILE: ${{ steps.ci.outputs.comment-file }}
+      run: |
+        marker='<!-- docpull-context-ci -->'
+        existing=$(gh api --paginate "repos/$REPO/issues/$PR_NUMBER/comments" \
+          --jq ".[] | select(.body | startswith(\"$marker\")) | .id" | head -n 1)
+        if [ -n "$existing" ]; then
+          gh api --method PATCH "repos/$REPO/issues/comments/$existing" -F body=@"$COMMENT_FILE" > /dev/null
+        else
+          gh api --method POST "repos/$REPO/issues/$PR_NUMBER/comments" -F body=@"$COMMENT_FILE" > /dev/null
+        fi
+
+    - name: Fail on hard gate
+      if: inputs.fail-on-gate == 'true' && steps.ci.outputs.passed != 'true'
+      shell: bash
+      run: |
+        echo "::error::DocPull Context CI failed a hard gate. See the job summary."
+        exit 1

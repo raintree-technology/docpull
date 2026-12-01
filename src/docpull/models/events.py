@@ -28,6 +28,7 @@ class SkipReason(str, Enum):
     JS_ONLY_SPA = "js_only_spa"
     NO_CONTENT_EXTRACTED = "no_content_extracted"
     NO_CONTENT_TO_SAVE = "no_content_to_save"
+    SOFT_404 = "soft_404"
 
 
 class EventType(str, Enum):

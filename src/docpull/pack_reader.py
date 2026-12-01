@@ -14,6 +14,8 @@ from typing import Any
 from urllib.parse import urlparse
 
 from ._jsonutil import read_json
+from ._jsonutil import stable_id as _stable_id
+from ._jsonutil import truncate as _truncate
 from .models.document import DocumentRecord
 from .time_utils import utc_now_iso
 
@@ -814,13 +816,6 @@ def _clean_text(value: str) -> str:
     return text.strip()
 
 
-def _truncate(value: str, max_chars: int) -> str:
-    text = value.strip()
-    if len(text) <= max_chars:
-        return text
-    return text[: max_chars - 3].rstrip() + "..."
-
-
 def _domain(url: str) -> str:
     return urlparse(url).netloc.lower()
 
@@ -836,8 +831,3 @@ def _relative_display(pack_dir: Path, path: Path) -> str:
         return path.resolve().relative_to(pack_dir.resolve()).as_posix()
     except ValueError:
         return str(path)
-
-
-def _stable_id(prefix: str, *parts: str) -> str:
-    digest = hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()
-    return f"{prefix}_{digest[:24]}"

@@ -1,4 +1,4 @@
-"""DocPull — reproducible context dependencies for AI agents.
+"""DocPull: web context for AI agents. Fetch, lock, cite, and track changes to public web sources.
 
 The public SDK is loaded lazily. Importing :mod:`docpull` is common to every
 CLI command and Python submodule import, so the package root must not eagerly
@@ -10,12 +10,12 @@ module that owns the requested symbol.
 
 from __future__ import annotations
 
-from importlib import import_module
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
+from ._lazy import lazy_exports
 from .surface import PUBLIC_SDK_EXPORTS
 
-__version__ = "6.10.0"
+__version__ = "6.11.0"
 
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "query_context": (".context_query", "query_context"),
@@ -163,20 +163,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
 __all__ = list(PUBLIC_SDK_EXPORTS)
 
 
-def __getattr__(name: str) -> Any:
-    """Load one public SDK symbol on first access and cache it locally."""
-    target = _LAZY_EXPORTS.get(name)
-    if target is None:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    module_name, attribute_name = target
-    value = getattr(import_module(module_name, __name__), attribute_name)
-    globals()[name] = value
-    return value
-
-
-def __dir__() -> list[str]:
-    """Include lazy public attributes in interactive discovery."""
-    return sorted(set(globals()) | set(__all__))
+__getattr__, __dir__ = lazy_exports(__name__, globals(), _LAZY_EXPORTS, __all__)
 
 
 if TYPE_CHECKING:

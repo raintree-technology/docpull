@@ -16,6 +16,7 @@ from typing import Any
 from urllib.parse import urljoin, urlparse
 
 from ..policy import PolicyConfig
+from ..time_utils import utc_now_iso as _generated_at
 from .common import (
     CONTEXT_PACK_SCHEMA_VERSION,
     AssetRef,
@@ -564,9 +565,3 @@ def _screenshot_markdown(screenshot: dict[str, Any]) -> str:
         f"- Path: `{screenshot.get('path')}`\n"
         f"- SHA-256: `{screenshot.get('sha256')}`\n"
     )
-
-
-def _generated_at() -> str:
-    from ..time_utils import utc_now_iso
-
-    return utc_now_iso()

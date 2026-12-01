@@ -149,16 +149,7 @@ class RobotsChecker:
         return urlparse(url).netloc
 
     def _fetch_robots(self, domain: str, robots_url: str) -> _RobotsCacheEntry:
-        """
-        Fetch and parse robots.txt for a domain.
-
-        Args:
-            domain: The domain being checked
-            robots_url: Full URL to robots.txt
-
-        Returns:
-            Cache entry describing parsed, missing, or error state
-        """
+        """Fetch and parse robots.txt for a domain."""
         current_url = robots_url
 
         for redirect_count in range(self._max_redirects + 1):
@@ -290,15 +281,7 @@ class RobotsChecker:
         raise OSError(f"Unable to fetch robots.txt from {url}")
 
     def _get_entry(self, url: str) -> _RobotsCacheEntry:
-        """
-        Get or fetch cached robots.txt state for a URL's domain.
-
-        Args:
-            url: The URL to check
-
-        Returns:
-            Cached robots state for the domain
-        """
+        """Get or fetch cached robots.txt state for a URL's domain."""
         domain = self._get_domain(url)
 
         if domain not in self._cache:

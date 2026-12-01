@@ -470,3 +470,31 @@ def test_slack_webhook_requires_https(tmp_path: Path) -> None:
     assert (
         run_monitor_cli(["--state-dir", str(state_dir), "trigger", "tax", "--slack-webhook", "http://x"]) == 1
     )
+
+
+def test_generic_webhook_is_signed_and_deduplicated(
+    tmp_path: Path, fetcher: type[RecordingFetcher], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state_dir = tmp_path / "monitors"
+    init_monitor("tax", _pdf_pack(tmp_path / "pack"), state_dir=state_dir)
+    monkeypatch.setenv("DOCPULL_WEBHOOK_SECRET", "hooksecret")
+    posts: list[tuple[str, bytes, dict[str, str]]] = []
+
+    def post(url: str, body: bytes, headers: dict[str, str]) -> int:
+        posts.append((url, body, headers))
+        return 200
+
+    webhook = "https://hooks.example.com/docpull?key=tokentoken"
+    payload = run_monitor_once("tax", state_dir=state_dir, webhook=webhook, webhook_post=post)
+    expected = {"status": "sent", "http_status": 200, "signed": True}
+    assert payload["notification_outputs"]["webhook"] == expected
+    event = json.loads(posts[0][1])
+    assert event["event"] == "docpull.monitor.completed" and event["name"] == "tax"
+    assert posts[0][2]["X-DocPull-Signature-256"].startswith("sha256=")
+    for artifact in Path(payload["run_dir"]).rglob("*"):
+        if artifact.is_file():
+            text = artifact.read_text(encoding="utf-8", errors="ignore")
+            assert "tokentoken" not in text and "hooksecret" not in text
+    again = run_monitor_once("tax", state_dir=state_dir, webhook=webhook, webhook_post=post)
+    assert again["notification_outputs"]["webhook"]["status"] == "skipped"
+    assert len(posts) == 1

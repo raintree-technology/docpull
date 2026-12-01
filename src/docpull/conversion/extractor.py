@@ -86,39 +86,6 @@ REMOVE_SELECTORS = [
     ".sr-only",
 ]
 
-# Elements to preserve but simplify
-PRESERVE_TAGS = {
-    "p",
-    "h1",
-    "h2",
-    "h3",
-    "h4",
-    "h5",
-    "h6",
-    "ul",
-    "ol",
-    "li",
-    "pre",
-    "code",
-    "blockquote",
-    "table",
-    "thead",
-    "tbody",
-    "tr",
-    "th",
-    "td",
-    "a",
-    "strong",
-    "em",
-    "b",
-    "i",
-    "br",
-    "hr",
-    "img",
-    "div",
-    "span",  # Kept for structure
-}
-
 
 class MainContentExtractor:
     """
@@ -145,15 +112,13 @@ class MainContentExtractor:
         Args:
             content_selectors: CSS selectors for main content (overrides defaults)
             remove_selectors: CSS selectors for elements to remove (extends defaults)
-            preserve_images: Whether to preserve img tags
-            preserve_code_blocks: Whether to preserve pre/code formatting
+            preserve_images: Accepted for API compatibility; has no effect.
+            preserve_code_blocks: Accepted for API compatibility; has no effect.
         """
         self._content_selectors = content_selectors or CONTENT_SELECTORS
         self._remove_selectors = list(REMOVE_SELECTORS)
         if remove_selectors:
             self._remove_selectors.extend(remove_selectors)
-        self._preserve_images = preserve_images
-        self._preserve_code_blocks = preserve_code_blocks
 
     def _detect_encoding(self, html: bytes) -> str:
         """Detect character encoding from HTML content."""

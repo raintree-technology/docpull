@@ -8,9 +8,15 @@
 
 **Active open-source project · MIT License**
 
-DocPull turns changing public web sources into cited, reproducible context for AI
-agents and retrieval pipelines. Use it when your application needs to know which
-sources it used, whether they changed, and how to rebuild the same context later.
+**Web context for AI agents.** DocPull fetches any public web source, locks exactly
+what it fetched, serves agents cited passages from that locked copy, and tells you
+when a change upstream breaks something an agent already cited.
+
+A source can be a docs site, a pricing or product page, a changelog, a policy, a
+feed, a GitHub repo, an npm or PyPI package, a paper, a standard, a dataset, or a
+local PDF. Use DocPull when an agent's answers depend on the live web and you need
+to know which pages it used, whether they changed, and how to rebuild the same
+context later.
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![PyPI version](https://img.shields.io/pypi/v/docpull.svg?label=package)](https://pypi.org/project/docpull/)
@@ -20,36 +26,96 @@ sources it used, whether they changed, and how to rebuild the same context later
 
 ## Install and sync your first source
 
+Five commands cover the daily loop:
+
 ```bash
 pip install docpull
-docpull init stripe-docs
-docpull add https://docs.stripe.com
-docpull sync
-docpull query "retry policy" --max-tokens 4000
-docpull diff
-docpull export context-pack --target cursor
+docpull init payments-context                                     # 1. declare sources
+docpull add docs.stripe.com stripe.com/pricing npm:stripe github.com/stripe/stripe-node
+docpull sync                                                      # 2. fetch and lock
+docpull query "retry policy" --max-tokens 4000 > answer.json      # 3. cited passages
+docpull impact answer.json                                        # 4. did a change break them?
+docpull ci                                                        # 5. gate freshness and quality
 ```
 
-The project stores declared sources in `docpull.yaml` and resolved inputs in
-`.docpull/context.lock.json`. Later syncs produce a hash-based diff while preserving
-source URLs, content hashes, run IDs, citations, and export metadata.
+`docpull add` works out what each input is: a site, a page, a package, a repo, a
+paper (`doi:` or arXiv), a feed, an OpenAPI spec, or a PDF.
 
-`docpull query` retrieves deduplicated passages from locked archives with version
-filters, a response budget, and exact source spans. The same query is available
-through the Python SDK and MCP. See [Query locked context](docs/context-dependencies.md#query-locked-context)
-for budget semantics and queries across projects.
+| Command | What it does |
+| --- | --- |
+| `init` / `add` | Create `docpull.yaml` and declare web pages, sites, packages, repos, papers, feeds, or files. |
+| `sync` | Fetch sources into a new run and pin `.docpull/context.lock.json`. |
+| `query` | Return deduplicated passages from locked archives with a token budget and exact source spans. |
+| `impact` | Report saved citations that a later source change made stale, contradicted, or broken. |
+| `ci` | Check freshness, citation coverage, pack quality, and rights; exit non-zero on a hard gate. |
+
+`docpull --help` lists the core and pack commands. `docpull help --all` lists every
+command, and `docpull help <command>` shows its options. No account or paid API is
+required: fetching, discovery, extraction, indexing, diffs, and queries run locally.
+See [Query locked context](docs/context-dependencies.md#query-locked-context) for
+budget semantics and queries across projects.
 
 ![DocPull project diff showing changed pages, local semantic categories, and zero failed URLs](docs/launch-assets/docpull-project-diff-demo.png)
 
-No account or paid API is required for this path. Direct fetching, discovery,
-extraction, indexing, pack analysis, and diffs run locally.
+## MCP setup
+
+Install the MCP extra and register the stdio server with the core toolset, which
+exposes the query, impact, read, and fetch tools an agent needs day to day:
+
+```bash
+pip install 'docpull[mcp]'
+claude mcp add --transport stdio docpull -- docpull mcp --toolset core
+```
+
+Add `--toolset project` or `--toolset packs` (repeat or comma-separate) for more
+tools; the default is `all`. Project writes stay off unless you pass
+`--allow-project-writes`. See [MCP server](#mcp-server) for HTTP and the full list.
+
+## Ready-made packs
+
+Popular sources are prebuilt in the signed public
+[registry](https://github.com/raintree-technology/docpull-registry). A pack is a
+recipe: source URLs, pinned pages, and content hashes, never content. DocPull
+fetches the pages on your machine and reports which still match:
+
+```bash
+export DOCPULL_REGISTRY_PUBLIC_KEY=k2wv0zPUlj88D66zXXQD86Knnt66MoJN2ztFitdDg00=
+docpull add stripe@latest
+```
+
+Packs rebuild daily from [`registry/catalog.yaml`](registry/catalog.yaml); a new
+version appears only when the pages changed.
+
+## GitHub Action
+
+Check saved citations on every pull request. The action runs `docpull ci`, keeps
+one comment on the PR ("2 cited claims changed upstream"), and fails on a hard gate:
+
+```yaml
+permissions:
+  contents: read
+  pull-requests: write
+steps:
+  - uses: actions/checkout@v4
+  - uses: raintree-technology/docpull@v6.11.0
+    with:
+      args: --citations evidence/answers.json
+```
+
+See [Context CI](docs/context-ci.md#github-actions) for inputs and outputs.
 
 ## Why use DocPull
 
 - **Reproduce agent context.** Stable IDs, hashes, manifests, and lockfiles show which
   source versions produced an answer or artifact.
-- **Detect source drift.** Sync and diff documentation, product pages, policies,
-  feeds, repositories, packages, standards, and local documents.
+- **Detect web drift.** Sync and diff docs, product and pricing pages, changelogs,
+  policies, feeds, repositories, packages, standards, and local documents.
+- **Catch stale citations.** `docpull impact` marks each saved citation valid, stale,
+  contradicted, or broken; on a controlled
+  [benchmark](bench/results/stale-citations/REPORT.md) it caught every changed
+  fact that a cache-only agent would have kept serving.
+- **Keep web text from steering agents.** Query results withhold passages that
+  match prompt-injection patterns and say how many were withheld.
 - **Keep evidence inspectable.** Markdown, NDJSON, SQLite, citations, and provenance
   sidecars remain readable without a hosted service.
 - **Choose the downstream surface.** Export context for agent clients, vector import,
@@ -62,6 +128,10 @@ extraction, indexing, pack analysis, and diffs run locally.
 ```text
 declared sources → local acquisition → versioned evidence → diff and validation → export
 ```
+
+`docpull diff` compares runs with hash-based change reports, and
+`docpull export context-pack --target cursor` writes context for an agent client.
+Source URLs, content hashes, run IDs, and citations travel with every artifact.
 
 DocPull's v3 pack contract separates raw extraction, agent-ready context, and
 eval-grade evidence. Validate the level a downstream system requires:
@@ -95,16 +165,30 @@ See [context-pack workflows](docs/context-packs.md) for the complete surface.
 
 ```bash
 pip install 'docpull[mcp]'
-docpull mcp
+docpull mcp                                   # stdio, every tool
+docpull mcp --toolset core,project            # fewer tools for a smaller agent context
 ```
 
-Claude Code can register the same local server:
+| Toolset | Tools |
+| --- | --- |
+| `core` | `context_query`, `context_impact`, `read_doc`, `grep_docs`, `list_indexed`, `ensure_docs`, `list_sources`, `fetch_url`, `project_status` |
+| `project` | `project_status`, `project_outdated`, `project_install`, `project_sync`, `project_update` |
+| `packs` | Pack builders, `pack_*`, `graph_*`, `export_pack`, `audit_pack`, `refresh_pack`, `intelligence_bundle`, `workflow_run` |
+| `all` | Everything above plus `render_url`, `explain_routes`, `validate_policy`, `serve_pack_status`, `add_source`, `remove_source` |
+
+`DOCPULL_MCP_TOOLSET=core` sets the same choice from the environment. Calling a tool
+outside the enabled toolsets returns an error that names the toolset to add.
+
+For clients that speak Streamable HTTP, run the same server locally:
 
 ```bash
-claude mcp add --transport stdio docpull -- docpull mcp
+pip install 'docpull[mcp,serve]'
+docpull mcp --transport http --toolset core   # http://127.0.0.1:8765/mcp
 ```
 
-The Python stdio server is the supported MCP server.
+The HTTP server has no authentication. It binds 127.0.0.1 by default, rejects
+requests whose Host or Origin header is not a loopback address (DNS rebinding
+protection), and refuses a non-loopback `--host` unless you also pass `--allow-remote`.
 
 ## Limits and security boundary
 

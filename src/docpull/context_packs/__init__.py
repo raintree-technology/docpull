@@ -3,9 +3,9 @@
 
 from __future__ import annotations
 
-from importlib import import_module
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
+from .._lazy import lazy_exports
 from ..surface import PUBLIC_CONTEXT_PACK_EXPORTS
 
 _LAZY_EXPORTS = {
@@ -32,18 +32,7 @@ _LAZY_EXPORTS = {
 __all__ = list(PUBLIC_CONTEXT_PACK_EXPORTS)
 
 
-def __getattr__(name: str) -> Any:
-    target = _LAZY_EXPORTS.get(name)
-    if target is None:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    module_name, attribute_name = target
-    value = getattr(import_module(module_name, __name__), attribute_name)
-    globals()[name] = value
-    return value
-
-
-def __dir__() -> list[str]:
-    return sorted(set(globals()) | set(__all__))
+__getattr__, __dir__ = lazy_exports(__name__, globals(), _LAZY_EXPORTS, __all__)
 
 
 if TYPE_CHECKING:

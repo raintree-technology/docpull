@@ -7,6 +7,7 @@ import asyncio
 import json
 import sys
 import tempfile
+from collections.abc import Callable
 from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -489,6 +490,16 @@ Examples:
             "queue-backpressure regressions."
         ),
     )
+    crawl_group.add_argument(
+        "--no-agent-files",
+        action="store_true",
+        help="Do not seed discovery from /llms.txt and /.well-known/ai-catalog.json",
+    )
+    crawl_group.add_argument(
+        "--no-soft-404",
+        action="store_true",
+        help="Do not probe a random path per host to skip pages that are really not-found pages",
+    )
 
     # Content filtering
     filter_group = parser.add_argument_group("content filtering")
@@ -688,6 +699,212 @@ Examples:
     return parser
 
 
+def _is_set(value: Any) -> bool:
+    return value is not None
+
+
+def _pick(args: argparse.Namespace, present: Callable[[Any], bool], **fields: str) -> dict[str, Any]:
+    """Map ``config_key=arg_attr`` pairs whose arg value passes ``present``."""
+    return {key: value for key, attr in fields.items() if present(value := getattr(args, attr))}
+
+
+def _fetch_config_kwargs(args: argparse.Namespace, console: Any) -> dict[str, Any] | None:
+    """Translate fetch CLI flags into ``DocpullConfig`` kwargs; ``None`` after printing an error."""
+    from .models.config import ProfileName
+    from .skill_export import default_skill_root, expand_skill_agents
+
+    profile = {
+        "rag": ProfileName.RAG,
+        "mirror": ProfileName.MIRROR,
+        "quick": ProfileName.QUICK,
+        "llm": ProfileName.LLM,
+        "okf": ProfileName.OKF,
+        "sec-filing": ProfileName.SEC_FILING,
+    }.get(args.profile, ProfileName.RAG)
+
+    requested_format = args.format or ("okf" if args.profile == "okf" else None)
+    if args.skill and requested_format == "okf":
+        console.print(
+            "[red]Error:[/red] --skill cannot be combined with OKF output. "
+            "Write OKF with --format okf, or generate a skill with markdown output."
+        )
+        return None
+    if args.skill and (args.stream or (requested_format is not None and requested_format != "markdown")):
+        console.print(
+            "[red]Error:[/red] --skill requires markdown output. "
+            "Use --format markdown or omit --format when generating a skill."
+        )
+        return None
+
+    config_kwargs: dict[str, Any] = {"profile": profile, "url": args.url, "dry_run": args.dry_run}
+
+    output_kwargs: dict[str, Any] = {}
+    if args.skill:
+        # Skill mode: place scraped pages under references/ and stamp the
+        # agent-specific wrapper files after the crawl.
+        skill_agents = expand_skill_agents(args.skill_agent)
+        if args.output_dir:
+            skill_root = args.output_dir / args.skill
+        elif args.skill_agent is not None:
+            skill_root = Path(".docpull/skills") / args.skill
+        else:
+            skill_root = default_skill_root(args.skill, skill_agents)
+        output_kwargs.update(
+            directory=skill_root / "references",
+            naming_strategy="hierarchical",
+            skill_name=args.skill,
+            skill_agents=skill_agents,
+            skill_root_dir=skill_root,
+            skill_install_targets=args.skill_agent is not None,
+        )
+        output_kwargs.update(_pick(args, bool, skill_description="skill_description"))
+    elif args.output_dir:
+        output_kwargs["directory"] = args.output_dir
+    if args.naming_strategy and "naming_strategy" not in output_kwargs:
+        output_kwargs["naming_strategy"] = args.naming_strategy
+    if args.stream:
+        output_kwargs.update(format="ndjson", ndjson_filename="-")
+    elif args.format:
+        output_kwargs["format"] = args.format
+    output_kwargs.update(_pick(args, _is_set, max_tokens_per_file="max_tokens_per_file"))
+    output_kwargs.update(_pick(args, bool, tokenizer="tokenizer", emit_chunks="emit_chunks"))
+    if output_kwargs:
+        config_kwargs["output"] = output_kwargs
+    config_kwargs.update(_pick(args, bool, warc_output="warc", respect_noindex="respect_noindex"))
+    if not args.respect_ai_optout:
+        config_kwargs["respect_ai_optout"] = False
+
+    crawl_kwargs = _pick(
+        args,
+        _is_set,
+        max_pages="max_pages",
+        max_depth="max_depth",
+        max_concurrent="max_concurrent",
+        per_host_concurrent="per_host_concurrent",
+        rate_limit="rate_limit",
+        not_modified_delay="not_modified_delay",
+    )
+    crawl_kwargs.update(
+        _pick(
+            args,
+            bool,
+            adaptive_rate_limit="adaptive_rate_limit",
+            include_paths="include_paths",
+            exclude_paths="exclude_paths",
+        )
+    )
+    if args.no_streaming_discovery:
+        crawl_kwargs["streaming_discovery"] = False
+    if args.no_agent_files:
+        crawl_kwargs["agent_files"] = False
+    if args.no_soft_404:
+        crawl_kwargs["soft_404"] = False
+    if crawl_kwargs:
+        config_kwargs["crawl"] = crawl_kwargs
+
+    filter_kwargs = _pick(
+        args,
+        bool,
+        streaming_dedup="streaming_dedup",
+        extractor="extractor",
+        strict_js_required="strict_js_required",
+        remote_documents="remote_documents",
+        remote_document_backend="remote_document_backend",
+    )
+    filter_kwargs.update(
+        _pick(
+            args,
+            _is_set,
+            remote_document_timeout_seconds="remote_document_timeout_seconds",
+            remote_document_memory_mib="remote_document_memory_mib",
+        )
+    )
+    if args.no_special_cases:
+        filter_kwargs["enable_special_cases"] = False
+    if filter_kwargs:
+        config_kwargs["content_filter"] = filter_kwargs
+
+    if args.insecure_tls:
+        console.print(
+            "[red]Configuration error:[/red] --insecure-tls is no longer supported; "
+            "docpull always verifies TLS certificates"
+        )
+        return None
+    network_kwargs = _pick(
+        args, bool, proxy="proxy", user_agent="user_agent", require_pinned_dns="require_pinned_dns"
+    )
+    network_kwargs.update(_pick(args, _is_set, max_retries="max_retries"))
+    if network_kwargs:
+        config_kwargs["network"] = network_kwargs
+
+    auth_kwargs: dict[str, Any] = {}
+    if args.auth_bearer:
+        auth_kwargs = {"type": "bearer", "token": args.auth_bearer}
+    elif args.auth_basic:
+        if ":" not in args.auth_basic:
+            console.print("[red]Error:[/red] --auth-basic requires format username:password")
+            return None
+        username, password = args.auth_basic.split(":", 1)
+        auth_kwargs = {"type": "basic", "username": username, "password": password}
+    elif args.auth_cookie:
+        auth_kwargs = {"type": "cookie", "cookie": args.auth_cookie}
+    elif args.auth_header:
+        auth_kwargs = {
+            "type": "header",
+            "header_name": args.auth_header[0],
+            "header_value": args.auth_header[1],
+        }
+    if auth_kwargs:
+        auth_kwargs["policy"] = args.auth_policy if args.auth_policy != "none" else "explicit-private"
+        config_kwargs["auth"] = auth_kwargs
+
+    render_kwargs: dict[str, Any] = {}
+    if args.render != "off":
+        render_kwargs.update(mode=args.render, runtime=args.render_runtime)
+    render_kwargs.update(
+        _pick(
+            args,
+            _is_set,
+            timeout_seconds="render_timeout",
+            cloud_max_estimated_cost_usd="render_cloud_max_estimated_cost",
+        )
+    )
+    render_kwargs.update(
+        _pick(
+            args,
+            bool,
+            wait_for="render_wait_for",
+            allowed_domains="render_allowed_domain",
+            viewport="render_viewport",
+            max_html_bytes="render_max_html_bytes",
+            cloud_agent_browser_install="render_cloud_agent_browser_install",
+            e2b_template="render_template",
+        )
+    )
+    if render_kwargs:
+        config_kwargs["render"] = render_kwargs
+
+    if args.budget is not None:
+        config_kwargs["budget"] = {"maximum_paid_cost_usd": args.budget}
+
+    cache_kwargs = _pick(args, _is_set, max_age_days="max_age", ttl_days="cache_ttl")
+    cache_kwargs.update(
+        _pick(args, bool, prune_removed="prune_removed", directory="cache_dir", resume="resume")
+    )
+    if args.cache or args.resume or args.prune_removed:
+        cache_kwargs["enabled"] = True
+    if args.no_skip_unchanged:
+        cache_kwargs["skip_unchanged"] = False
+    if cache_kwargs:
+        config_kwargs["cache"] = cache_kwargs
+
+    if args.verbose:
+        config_kwargs["log_level"] = "DEBUG"
+    elif args.quiet:
+        config_kwargs["log_level"] = "ERROR"
+    return config_kwargs
+
+
 def run_fetcher(args: argparse.Namespace) -> int:
     """Run the fetcher with given arguments."""
     if not _core_dependencies_available():
@@ -705,10 +922,9 @@ def run_fetcher(args: argparse.Namespace) -> int:
         enforce_paid_budget,
         maybe_write_run_accounting,
     )
-    from .models.config import DocpullConfig, ProfileName
+    from .models.config import DocpullConfig
     from .models.events import EventType, FetchStats, SkipReason
     from .rendering import estimate_cloud_run_cost_usd
-    from .skill_export import default_skill_root, expand_skill_agents
     from .time_utils import utc_now_iso
 
     fetcher_class: Any = globals().get("Fetcher") or __getattr__("Fetcher")
@@ -718,218 +934,9 @@ def run_fetcher(args: argparse.Namespace) -> int:
         console.print("[red]Error:[/red] Please provide a URL to fetch")
         return 1
 
-    profile_map = {
-        "rag": ProfileName.RAG,
-        "mirror": ProfileName.MIRROR,
-        "quick": ProfileName.QUICK,
-        "llm": ProfileName.LLM,
-        "okf": ProfileName.OKF,
-        "sec-filing": ProfileName.SEC_FILING,
-    }
-    profile = profile_map.get(args.profile, ProfileName.RAG)
-
-    requested_format = args.format or ("okf" if args.profile == "okf" else None)
-    if args.skill and requested_format == "okf":
-        console.print(
-            "[red]Error:[/red] --skill cannot be combined with OKF output. "
-            "Write OKF with --format okf, or generate a skill with markdown output."
-        )
+    config_kwargs = _fetch_config_kwargs(args, console)
+    if config_kwargs is None:
         return 1
-    if args.skill and (args.stream or (requested_format is not None and requested_format != "markdown")):
-        console.print(
-            "[red]Error:[/red] --skill requires markdown output. "
-            "Use --format markdown or omit --format when generating a skill."
-        )
-        return 1
-
-    config_kwargs: dict = {
-        "profile": profile,
-        "url": args.url,
-        "dry_run": args.dry_run,
-    }
-
-    output_kwargs: dict = {}
-    if args.skill:
-        # Skill mode: place scraped pages under references/ and stamp the
-        # agent-specific wrapper files after the crawl.
-        skill_agents = expand_skill_agents(args.skill_agent)
-        if args.output_dir:
-            skill_root = args.output_dir / args.skill
-        elif args.skill_agent is not None:
-            skill_root = Path(".docpull/skills") / args.skill
-        else:
-            skill_root = default_skill_root(args.skill, skill_agents)
-        output_kwargs["directory"] = skill_root / "references"
-        output_kwargs["naming_strategy"] = "hierarchical"
-        output_kwargs["skill_name"] = args.skill
-        output_kwargs["skill_agents"] = skill_agents
-        output_kwargs["skill_root_dir"] = skill_root
-        output_kwargs["skill_install_targets"] = args.skill_agent is not None
-        if args.skill_description:
-            output_kwargs["skill_description"] = args.skill_description
-    elif args.output_dir:
-        output_kwargs["directory"] = args.output_dir
-    if args.naming_strategy and "naming_strategy" not in output_kwargs:
-        output_kwargs["naming_strategy"] = args.naming_strategy
-    if args.stream:
-        output_kwargs["format"] = "ndjson"
-        output_kwargs["ndjson_filename"] = "-"
-    elif args.format:
-        output_kwargs["format"] = args.format
-    if args.max_tokens_per_file is not None:
-        output_kwargs["max_tokens_per_file"] = args.max_tokens_per_file
-    if args.tokenizer:
-        output_kwargs["tokenizer"] = args.tokenizer
-    if args.emit_chunks:
-        output_kwargs["emit_chunks"] = True
-    if output_kwargs:
-        config_kwargs["output"] = output_kwargs
-    if args.warc:
-        config_kwargs["warc_output"] = True
-    if not args.respect_ai_optout:
-        config_kwargs["respect_ai_optout"] = False
-    if args.respect_noindex:
-        config_kwargs["respect_noindex"] = True
-
-    # Crawl settings
-    crawl_kwargs: dict = {}
-    if args.max_pages is not None:
-        crawl_kwargs["max_pages"] = args.max_pages
-    if args.max_depth is not None:
-        crawl_kwargs["max_depth"] = args.max_depth
-    if args.max_concurrent is not None:
-        crawl_kwargs["max_concurrent"] = args.max_concurrent
-    if args.per_host_concurrent is not None:
-        crawl_kwargs["per_host_concurrent"] = args.per_host_concurrent
-    if args.rate_limit is not None:
-        crawl_kwargs["rate_limit"] = args.rate_limit
-    if args.not_modified_delay is not None:
-        crawl_kwargs["not_modified_delay"] = args.not_modified_delay
-    if args.adaptive_rate_limit:
-        crawl_kwargs["adaptive_rate_limit"] = True
-    if args.no_streaming_discovery:
-        crawl_kwargs["streaming_discovery"] = False
-    if args.include_paths:
-        crawl_kwargs["include_paths"] = args.include_paths
-    if args.exclude_paths:
-        crawl_kwargs["exclude_paths"] = args.exclude_paths
-    if crawl_kwargs:
-        config_kwargs["crawl"] = crawl_kwargs
-
-    # Content filter settings
-    filter_kwargs: dict = {}
-    if args.streaming_dedup:
-        filter_kwargs["streaming_dedup"] = True
-    if args.extractor:
-        filter_kwargs["extractor"] = args.extractor
-    if args.no_special_cases:
-        filter_kwargs["enable_special_cases"] = False
-    if args.strict_js_required:
-        filter_kwargs["strict_js_required"] = True
-    if args.remote_documents:
-        filter_kwargs["remote_documents"] = args.remote_documents
-    if args.remote_document_backend:
-        filter_kwargs["remote_document_backend"] = args.remote_document_backend
-    if args.remote_document_timeout_seconds is not None:
-        filter_kwargs["remote_document_timeout_seconds"] = args.remote_document_timeout_seconds
-    if args.remote_document_memory_mib is not None:
-        filter_kwargs["remote_document_memory_mib"] = args.remote_document_memory_mib
-    if filter_kwargs:
-        config_kwargs["content_filter"] = filter_kwargs
-
-    # Network settings
-    network_kwargs: dict = {}
-    if args.proxy:
-        network_kwargs["proxy"] = args.proxy
-    if args.user_agent:
-        network_kwargs["user_agent"] = args.user_agent
-    if args.insecure_tls:
-        console.print(
-            "[red]Configuration error:[/red] --insecure-tls is no longer supported; "
-            "docpull always verifies TLS certificates"
-        )
-        return 1
-    if args.max_retries is not None:
-        network_kwargs["max_retries"] = args.max_retries
-    if args.require_pinned_dns:
-        network_kwargs["require_pinned_dns"] = True
-    if network_kwargs:
-        config_kwargs["network"] = network_kwargs
-
-    # Authentication settings
-    auth_kwargs: dict = {}
-    if args.auth_bearer:
-        auth_kwargs["type"] = "bearer"
-        auth_kwargs["token"] = args.auth_bearer
-    elif args.auth_basic:
-        auth_kwargs["type"] = "basic"
-        if ":" in args.auth_basic:
-            username, password = args.auth_basic.split(":", 1)
-            auth_kwargs["username"] = username
-            auth_kwargs["password"] = password
-        else:
-            console.print("[red]Error:[/red] --auth-basic requires format username:password")
-            return 1
-    elif args.auth_cookie:
-        auth_kwargs["type"] = "cookie"
-        auth_kwargs["cookie"] = args.auth_cookie
-    elif args.auth_header:
-        auth_kwargs["type"] = "header"
-        auth_kwargs["header_name"] = args.auth_header[0]
-        auth_kwargs["header_value"] = args.auth_header[1]
-    if auth_kwargs:
-        auth_kwargs["policy"] = args.auth_policy if args.auth_policy != "none" else "explicit-private"
-        config_kwargs["auth"] = auth_kwargs
-
-    render_kwargs: dict = {}
-    if args.render != "off":
-        render_kwargs["mode"] = args.render
-        render_kwargs["runtime"] = args.render_runtime
-    if args.render_timeout is not None:
-        render_kwargs["timeout_seconds"] = args.render_timeout
-    if args.render_wait_for:
-        render_kwargs["wait_for"] = args.render_wait_for
-    if args.render_allowed_domain:
-        render_kwargs["allowed_domains"] = args.render_allowed_domain
-    if args.render_viewport:
-        render_kwargs["viewport"] = args.render_viewport
-    if args.render_max_html_bytes:
-        render_kwargs["max_html_bytes"] = args.render_max_html_bytes
-    if args.render_cloud_agent_browser_install:
-        render_kwargs["cloud_agent_browser_install"] = args.render_cloud_agent_browser_install
-    if args.render_cloud_max_estimated_cost is not None:
-        render_kwargs["cloud_max_estimated_cost_usd"] = args.render_cloud_max_estimated_cost
-    if args.render_template:
-        render_kwargs["e2b_template"] = args.render_template
-    if render_kwargs:
-        config_kwargs["render"] = render_kwargs
-
-    if args.budget is not None:
-        config_kwargs["budget"] = {"maximum_paid_cost_usd": args.budget}
-
-    cache_kwargs: dict = {}
-    if args.cache or args.resume or args.prune_removed:
-        cache_kwargs["enabled"] = True
-    if args.prune_removed:
-        cache_kwargs["prune_removed"] = True
-    if args.max_age is not None:
-        cache_kwargs["max_age_days"] = args.max_age
-    if args.cache_dir:
-        cache_kwargs["directory"] = args.cache_dir
-    if args.cache_ttl is not None:
-        cache_kwargs["ttl_days"] = args.cache_ttl
-    if args.no_skip_unchanged:
-        cache_kwargs["skip_unchanged"] = False
-    if args.resume:
-        cache_kwargs["resume"] = True
-    if cache_kwargs:
-        config_kwargs["cache"] = cache_kwargs
-
-    # Log level
-    if args.verbose:
-        config_kwargs["log_level"] = "DEBUG"
-    elif args.quiet:
-        config_kwargs["log_level"] = "ERROR"
 
     try:
         config = DocpullConfig(**config_kwargs)
@@ -1020,7 +1027,7 @@ def run_fetcher(args: argparse.Namespace) -> int:
     async def run() -> int:
         if not args.quiet:
             console.print(f"[bold blue]docpull[/bold blue] v{__version__}")
-            console.print(f"Profile: {profile.value}")
+            console.print(f"Profile: {config_kwargs['profile'].value}")
             console.print(f"Target: {config.url}")
             console.print()
 
@@ -1658,6 +1665,11 @@ def main(argv: list[str] | None = None) -> int:
     """Main entry point."""
     raw_argv = list(argv) if argv is not None else sys.argv[1:]
     if raw_argv and raw_argv[0] == "help":
+        if raw_argv[1:2] == ["--all"]:
+            from .surface import format_cli_all_commands
+
+            print(format_cli_all_commands())
+            return 0
         # `docpull help monitor run` -> `docpull monitor run --help`
         return main([*raw_argv[1:], "--help"])
     if raw_argv and raw_argv[0] in PRUNED_CLI_COMMANDS:
@@ -1687,6 +1699,15 @@ def main(argv: list[str] | None = None) -> int:
         from .context_query import run_query_cli
 
         return run_query_cli(raw_argv[1:])
+    if raw_argv and raw_argv[0] in {"remove", "update", "outdated"}:
+        from .project import run_outdated_cli, run_remove_cli, run_update_cli
+
+        project_runners = {"remove": run_remove_cli, "update": run_update_cli, "outdated": run_outdated_cli}
+        return project_runners[raw_argv[0]](raw_argv[1:])
+    if raw_argv and raw_argv[0] == "impact":
+        from .impact import run_impact_cli
+
+        return run_impact_cli(raw_argv[1:])
     if raw_argv and raw_argv[0] == "deps":
         from .project import run_deps_cli
 
@@ -1715,6 +1736,14 @@ def main(argv: list[str] | None = None) -> int:
         from .project import run_review_cli
 
         return run_review_cli(raw_argv[1:])
+    if raw_argv and raw_argv[0] == "readiness":
+        from .readiness import run_readiness_cli
+
+        return run_readiness_cli(raw_argv[1:])
+    if raw_argv and raw_argv[0] == "gc":
+        from .gc import run_gc_cli
+
+        return run_gc_cli(raw_argv[1:])
     if raw_argv and raw_argv[0] == "release":
         from .project import run_release_cli
 
@@ -1735,6 +1764,17 @@ def main(argv: list[str] | None = None) -> int:
         from .mcp.server import run_mcp_server
 
         return run_mcp_server(raw_argv[1:])
+    if raw_argv[:2] == ["pack", "build"]:
+        from .surface import PACK_BUILD_KINDS, format_pack_build_kinds
+
+        kind = raw_argv[2] if len(raw_argv) > 2 else None
+        if kind in PACK_BUILD_KINDS:
+            return main([PACK_BUILD_KINDS[kind], *raw_argv[3:]])
+        if kind in {None, "-h", "--help"}:
+            print(format_pack_build_kinds())
+            return 0
+        print(f"docpull pack build: unknown kind {kind!r}\n\n{format_pack_build_kinds()}", file=sys.stderr)
+        return 2
     if raw_argv and raw_argv[0] == "pack":
         from .pack_tools import run_pack_cli
 

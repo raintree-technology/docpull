@@ -74,16 +74,7 @@ class LinkCrawler:
         self._domain_filter: DomainFilter | None = None
 
     def _extract_links(self, html: bytes, base_url: str) -> list[str]:
-        """
-        Extract links from HTML content.
-
-        Args:
-            html: Raw HTML bytes
-            base_url: Base URL for resolving relative links
-
-        Returns:
-            List of absolute URLs
-        """
+        """Extract links from HTML content."""
         links: list[str] = []
 
         try:
@@ -113,15 +104,7 @@ class LinkCrawler:
         return links
 
     def _should_crawl(self, url: str) -> bool:
-        """
-        Check if a URL should be crawled.
-
-        Args:
-            url: URL to check
-
-        Returns:
-            True if URL should be crawled
-        """
+        """Check if a URL should be crawled."""
         if not self._validator.is_valid(url):
             return False
 

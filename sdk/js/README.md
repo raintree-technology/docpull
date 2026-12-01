@@ -2,8 +2,8 @@
 
 **Active TypeScript SDK for Node and Bun developers consuming DocPull packs.**
 
-TypeScript SDK for [DocPull](https://github.com/raintree-technology/docpull).
-It reads local context packs (the v3 pack contract) and runs the `docpull`
+TypeScript SDK for [DocPull](https://github.com/raintree-technology/docpull),
+web context for AI agents. It reads local context packs (the v3 pack contract) and runs the `docpull`
 CLI from Node or Bun. Reading a pack never touches the network; fetching
 requires the `docpull` CLI on PATH.
 

@@ -7,7 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.11.0] - 2026-11-30
+
+### Changed
+
+- DocPull is positioned as web context for AI agents, not a docs fetcher: README,
+  package metadata, MCP registry entry, and plugin manifests now describe any
+  public web source (pricing and product pages, changelogs, policies, packages,
+  repos, papers) alongside documentation sites.
+
 ### Added
+
+- `docpull query` and MCP `context_query` withhold passages that match a
+  high-confidence prompt-injection pattern and report them under `withheld`.
+  `--include-flagged` (MCP `include_flagged`) keeps them, marked with
+  `injection_flags`.
+- GitHub Action (`uses: raintree-technology/docpull@v6.11.0`): runs
+  `docpull ci`, keeps one sticky PR comment led by "N cited claims changed
+  upstream", and fails on a hard gate. `docpull ci --comment-out FILE` renders
+  the same Markdown.
+- Record dates: every locked record carries `metadata.dates` (`published_at`,
+  `updated_at`, `observed_at`, `valid_as_of`, and the rule behind each). Fetches
+  record `http_last_modified` and `sitemap_lastmod`.
+- Freshness policy: per-source `stale_after` (`docpull add --stale-after 7d`),
+  a project `freshness.stale_after` default, and built-in defaults for feed,
+  product, package, repo, openapi, and policy sources. `docpull outdated
+  --by-age` reports aged sources offline; `docpull impact` flags aged citations.
+  `max_content_age` (`docpull add --max-content-age 365d`) also ages records whose
+  own page date is too old; undated pages are counted, never aged.
+- `docpull add` detects loose inputs: npm, PyPI, DOI, and arXiv URLs, bare DOIs,
+  bare domains, and OpenAPI, feed, and PDF URLs. It prints the detected type.
+- `docpull registry build CATALOG --out DIR` syncs a catalog of public packs and
+  publishes changed recipes into a registry directory, signed with `--key`.
+  `registry/catalog.yaml` seeds 25 packs: docs sites plus pricing, terms, and
+  changelog pages (`single: true` fetches one page instead of crawling).
+  `.github/workflows/registry-rebuild.yml` rebuilds them daily.
+- Stale-citation benchmark (`docpull-bench stale-citations`): on a controlled
+  corpus, measures how many saved citations go stale unnoticed with no lock,
+  page-hash checks, and `docpull impact`. Results in
+  `bench/results/stale-citations/`.
 
 - Single-URL project sources: `single: true` (or `docpull add --single`) fetches
   exactly the source URL with no sitemap or crawl. On by default for
@@ -22,6 +60,120 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are new changes or failed refetches. The URL is never persisted or written
   to reports.
 - `docpull help <command> [subcommand]` prints that command's help.
+- `docpull remove NAME...` drops sources and re-pins the lockfile from the locked
+  run without fetching; `--purge-cache` also deletes their cache.
+- `docpull update [NAME...]` refetches the named sources, carries the others
+  forward from the locked run, and pins a complete lockfile.
+- `docpull outdated [NAME...]` probes each source's entry page (or recrawls with
+  `--full`) and reports current, outdated, or new sources. Exits 1 when anything
+  changed. Never writes the lock.
+- `docpull impact FILES...` checks saved query results, citations, or
+  `basis.ndjson` against the locked run (or `--run`, `--pack`). Each item is
+  `valid` (passage still present, possibly relocated), `stale`, or `broken`.
+  MCP `context_impact` takes the same citations inline.
+- Context CI `citation_impact` gate: `ci.citations` and `ci.max_stale_citations`
+  in `docpull.yaml`, or `docpull ci --citations FILE --max-stale-citations N`.
+- `docpull diff --semantic local` writes an offline summary of the diff (same
+  shape as the BYOK model summary). With `auto` and no model configured, the
+  `semantic` block now also carries `local_summary`.
+- `docpull pack build <kind>` runs every typed pack builder (`openapi`, `repo`,
+  `package`, `website`, ...). The `<kind>-pack` commands still work; root help
+  lists them under one line.
+- Version ranges: `npm:react@^18`, `pypi:requests@>=2,<3`, and
+  `owner/repo@^2` (highest matching tag) resolve to one exact version, recorded
+  in pack metadata as `version_constraint` and the resolved version.
+- Registry refs accept ranges (`docpull add name@^2`). `docpull registry install
+  REF --registry URL|DIR` installs from an HTTPS registry or a local directory
+  such as a git checkout. When `DOCPULL_REGISTRY_PUBLIC_KEY` is set, `index.json`
+  must carry a valid Ed25519 signature in `index.json.sig`; publishers create it
+  with `docpull registry sign index.json --key key.pem` (`docpull[provenance]`).
+- `docpull query --tokenizer tiktoken[:<encoding>]` (and MCP `tokenizer`) counts
+  the budget in real tokens instead of the UTF-8 byte upper bound
+  (`docpull[tokens]`).
+- Records carry `metadata.language` from `<html lang>` and
+  `metadata.alternate_languages` from hreflang links. Per-source `languages`
+  (`docpull add --language en`) keeps only pages in those languages; pages with no
+  declared language are kept.
+- Per-source `render: fallback` (`docpull add --render fallback`) renders pages
+  that come back as JS-only shells through the local agent-browser backend.
+  Source health reports `js_required_count` for pages that need a browser.
+- `--metrics-out FILE` (Prometheus text) and `--events-out FILE` (JSONL) on
+  `docpull sync`, `docpull ci`, and `docpull monitor run|trigger`.
+- `docpull query --retrieval hybrid` (and MCP `retrieval`) fuses the lexical
+  ranking with a local embedding ranking by reciprocal rank fusion, so
+  paraphrases can match. New optional extra `docpull[vectors]` (sqlite-vec and
+  fastembed). The model (default `BAAI/bge-small-en-v1.5`, override with
+  `--embedding-model` or `DOCPULL_EMBED_MODEL`) runs locally and is downloaded
+  once; passage embeddings are cached in `.docpull/cache/vectors.sqlite`. The
+  default `lexical` path is unchanged and needs neither.
+- `docpull monitor run|trigger --webhook URL` POSTs a JSON event on new changes
+  or failures, signed with HMAC-SHA256 (`X-DocPull-Signature-256` over
+  `<timestamp>.<body>`) when `DOCPULL_WEBHOOK_SECRET` or `--webhook-secret-env`
+  is set. The POST uses the private-network guard and refuses redirects.
+- Query citations carry `heading_path` (the section headings above the passage),
+  and ranking uses the nearest heading. The query index schema moved to 2; old
+  indexes rebuild on the next sync and queries scan until then.
+- Query results gain `conflicts` when different documents or versions state
+  different values for the same limit, timeout, expiry, size, quota, or price.
+  Detection is local and conservative, and conflicts are never resolved.
+- `docpull impact` adds `contradicted` (a value under the same unit changed) and,
+  with `--semantic` (`docpull[vectors]`), `reworded` (same meaning and numbers).
+  Stale items name the closest new passage (`candidate`) and the old `section`.
+  `--fail-on contradicted` fails only on contradicted or broken items;
+  `docpull ci --citation-semantic` uses the embedding check in the CI gate.
+- `docpull gc [--keep N] [--older-than DAYS] [--yes]` removes old runs, their
+  frozen archives, query indexes, and index rows. It never removes the locked
+  run, the latest run, released runs, or runs that `ci.citations` files cite, and
+  it is a dry run unless `--yes` is passed.
+- Records gain `metadata.version` guessed from version meta tags or URL paths
+  (`/v2/`, `/docs/3.1/`, `pkg@1.4`) when no version was declared, plus
+  `metadata.version_source` (`declared`, `meta`, or `url`). Moving aliases such as
+  `/stable/` and `/latest/` are never read as versions.
+- Opt-in sync-time embeddings: `query: {vectors: true}` in `docpull.yaml` or
+  `docpull sync --vectors` writes a vector sidecar next to the query index and
+  pins it in the lockfile (`vectors: {model, dim, count, sha256}`). Hybrid queries
+  use it when the hash and model match and report `retrieval.source`.
+- `docpull outdated --sitemap [--max-probes N]` checks every locked page cheaply:
+  sitemap `<lastmod>` first, then conditional requests, refetching only pages that
+  changed. Typed sources are checked in every mode (package version, repo tag or
+  commit, OpenAPI spec hash).
+- `docpull diff` reports `typed_changes` for OpenAPI and package sources, with
+  breaking changes flagged and listed in `PROJECT_DIFF.md`.
+- Per-source `version_pattern` (a regex with one group) sets `metadata.version`
+  from the URL path when the built-in guess misses.
+- Heuristic off switches: per-source `version_inference: off`, project
+  `query: {conflicts: false}`, and `docpull impact --no-values`. Guessed versions,
+  conflicts, and impact classifications name the `rule` that fired.
+- `scripts/eval_heuristics.py` measures version guessing, conflict detection,
+  and contradicted citations against labeled cases; tests fail below the
+  precision floors.
+- Root help shows the core commands first (`docpull help --all` lists every
+  command, grouped). `docpull mcp --toolset core|packs|project|all` (or
+  `DOCPULL_MCP_TOOLSET`) limits the tools an MCP client sees; default stays `all`.
+- `docpull mcp --transport http` serves MCP over Streamable HTTP at `/mcp` on
+  127.0.0.1 (`docpull[mcp,serve]`). Non-loopback hosts need `--allow-remote` and
+  have no authentication; Host and Origin headers are checked.
+- `docpull readiness` maps each source in the last sync to AgentReady 2.0 checks
+  (robots, JavaScript, status codes, sitemap, llms.txt, AI Catalog, JSON-LD,
+  OpenAPI) without fetching. Agent docs publishing also writes `ai-catalog.json`.
+- Crawls also seed discovery from the site's `/llms.txt` and
+  `/.well-known/ai-catalog.json` (same host, filters, robots and URL guards as
+  sitemaps). Markdown mirrors (`/page.md`) of pages the sitemap already lists
+  are not seeded. Turn it off with `crawl.agent_files: false` or `--no-agent-files`.
+- Soft 404 detection: one robots-checked request to a random path per host; 200
+  pages whose visible text and inline data match that not-found page exactly
+  (apart from an echoed path) are skipped with reason `soft_404`. A probe that
+  returns a client-rendered shell classifies nothing, so render fallback still
+  sees those pages. Turn it off with `crawl.soft_404: false` or `--no-soft-404`.
+- `source-health.json` records `sitemap_found`, `llms_txt`, `ai_catalog` (only
+  when known) and `soft_404_count` once a probe settled what a missing page
+  looks like, so `docpull readiness`
+  can report them. Records gain `metadata.markdown_mirror`,
+  `metadata.jsonld_only_facts` and `metadata.version_rule` when they apply.
+- MCP project tools: `project_status`, `project_outdated`, `project_install`,
+  `project_sync`, and `project_update`. The last three change project state and
+  are refused unless the server starts with `docpull mcp --allow-project-writes`
+  or `DOCPULL_MCP_ALLOW_PROJECT_WRITES=1`.
 
 ### Changed
 
@@ -33,6 +185,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A monitor or refresh URL that cannot be refetched is reported in
   `summary.failures` / `unverified_urls`, is no longer counted as unchanged,
   sets `summary.status: failed`, exits 1, and does not advance the baseline.
+- One `DEFAULT_ANTHROPIC_MODEL` constant now backs the judge, QA judge, and
+  semantic diff defaults.
+
+### Fixed
+
+- Project runs no longer collapse typed records that share one URL and differ
+  only by fragment (`...#version-2.0.0`, an OpenAPI operation), so package and
+  remote OpenAPI sources keep every record.
 
 ## [6.10.0] - 2026-11-12
 

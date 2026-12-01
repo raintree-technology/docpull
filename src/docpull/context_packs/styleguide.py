@@ -12,6 +12,7 @@ from urllib.parse import urljoin, urlparse
 
 from ..policy import PolicyConfig, policy_domain_matches
 from ..security.url_validator import UrlValidator
+from ..time_utils import utc_now_iso as _generated_at
 from .common import (
     CONTEXT_PACK_SCHEMA_VERSION,
     ContextPackError,
@@ -383,9 +384,3 @@ def _styleguide_markdown(
     else:
         lines.append("- No component samples found.")
     return "\n".join(lines)
-
-
-def _generated_at() -> str:
-    from ..time_utils import utc_now_iso
-
-    return utc_now_iso()

@@ -4,6 +4,31 @@ These examples cover the supported release surface: context dependencies,
 v3 pack contracts, validation/preparation, exports, Context CI, document
 parsing, OpenAPI packs, explicit rendering, and monitors.
 
+## Finding Commands
+
+`docpull --help` shows the core project commands (init, add, sync, query, impact,
+ci, outdated, update, remove, install, status) and the pack commands (pack, pack
+build, research, graph, export). Everything else still runs; list it with:
+
+```bash
+docpull help --all              # every command by tier, experimental ones marked
+docpull help sync               # same as docpull sync --help
+```
+
+## MCP Server
+
+```bash
+docpull mcp --toolset core                     # query, impact, read, and fetch tools
+docpull mcp --toolset core,project             # add project_* tools
+DOCPULL_MCP_TOOLSET=packs docpull mcp          # same choice from the environment
+docpull mcp --allow-project-writes             # enable project_install/sync/update
+docpull mcp --transport http --port 8765       # Streamable HTTP at 127.0.0.1:8765/mcp
+```
+
+The default toolset is `all`. The HTTP transport has no authentication, checks
+Host and Origin against loopback, and refuses a non-loopback `--host` unless
+`--allow-remote` is passed.
+
 ## Project Context
 
 ```bash
@@ -16,6 +41,26 @@ docpull diff
 docpull review
 docpull export context-pack --target codex
 ```
+
+```bash
+docpull outdated                # which sources changed upstream (exit 1 if any)
+docpull update docs             # refetch one source and re-pin the lock
+docpull remove old-docs         # drop a source without refetching the rest
+docpull impact answer.json      # which saved citations went stale
+```
+
+## Building Packs
+
+Every typed builder runs as `docpull pack build <kind>`:
+
+```bash
+docpull pack build                       # list kinds
+docpull pack build openapi https://example.com/openapi.json
+docpull pack build package npm:react@^18
+docpull pack build repo vercel/next.js@^14
+```
+
+The older `docpull <kind>-pack` names still work.
 
 ## Pack Contract
 
@@ -138,7 +183,29 @@ docpull registry export --name stripe-api --version 2026-10 --description "Strip
 5. Prints how many pages match, changed, went missing, or are new.
 
 Live pages change, so drift is reported, not treated as an error. Use
-`name@latest` for the newest version.
+`name@latest` for the newest version, or a range such as `name@^2`; the
+installed recipe is pinned to the exact version chosen.
+
+```bash
+# Install from a local registry checkout instead of the default HTTPS registry
+git clone https://github.com/raintree-technology/docpull-registry
+docpull registry install stripe-api@^2026 --registry ./docpull-registry
+
+# Publisher: sign index.json; consumers set DOCPULL_REGISTRY_PUBLIC_KEY
+openssl genpkey -algorithm ed25519 -out registry-key.pem
+docpull registry sign index.json --key registry-key.pem
+```
+
+With `DOCPULL_REGISTRY_PUBLIC_KEY` set, an unsigned or tampered `index.json` is
+refused. Signing needs `docpull[provenance]`.
+
+The default registry, [raintree-technology/docpull-registry](https://github.com/raintree-technology/docpull-registry),
+is signed with this Ed25519 key:
+
+```bash
+export DOCPULL_REGISTRY_PUBLIC_KEY=k2wv0zPUlj88D66zXXQD86Knnt66MoJN2ztFitdDg00=
+docpull add stripe@latest
+```
 
 Recipes may only contain HTTPS crawl sources. Export refuses sources that use
 `auth`, so private content never goes into a registry.
@@ -146,6 +213,19 @@ Recipes may only contain HTTPS crawl sources. Export refuses sources that use
 The registry is a public GitHub repository, read over HTTPS. Publishing a recipe
 means opening a pull request that adds the recipe file and its `index.json`
 entry. Set `DOCPULL_REGISTRY_URL` to use another registry.
+
+`docpull registry build` publishes a whole catalog. It syncs each pack in a scratch
+project with discovery pinned, exports the recipe, and writes a new version
+(`YYYY.M.D`) only when the pinned pages or their hashes changed:
+
+```bash
+docpull registry build registry/catalog.yaml --out ./docpull-registry --key registry-key.pem
+docpull registry build registry/catalog.yaml --out ./docpull-registry --only stripe
+```
+
+The repository's `registry/catalog.yaml` lists the public packs, and
+`.github/workflows/registry-rebuild.yml` rebuilds them daily into the default
+registry.
 
 ## Research
 
@@ -274,3 +354,10 @@ docpull monitor list
 docpull monitor run
 docpull monitor report
 ```
+
+`docpull monitor run NAME --once --webhook https://hooks.example.com/docpull`
+POSTs a JSON event when there are new changes or failed refetches. Set
+`DOCPULL_WEBHOOK_SECRET` (or name another variable with `--webhook-secret-env`) to
+sign it: verify `X-DocPull-Signature-256` as HMAC-SHA256 of
+`<X-DocPull-Timestamp>.<body>`. Add `--metrics-out` and `--events-out` for
+Prometheus text and a JSONL run log.

@@ -21,3 +21,7 @@ Crawl4AI requires NLTK, whose current release has no published patch for
 as of 2026-10-10. Neither dependency remains in the root or benchmark lockfile.
 Readability and Trafilatura remain supported local baselines. Historical
 benchmark data remains available. No advisory exclusions were added.
+
+The `vectors` extra adds `sqlite-vec` and `fastembed` (with `onnxruntime` and
+`huggingface-hub`). It is only imported for `docpull query --retrieval hybrid`;
+the embedding model is fetched from Hugging Face on first hybrid query.

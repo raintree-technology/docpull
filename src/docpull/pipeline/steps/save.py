@@ -86,18 +86,7 @@ class SaveStep:
         )
 
     def _validate_output_path(self, output_path: Path) -> Path:
-        """
-        Validate that output path is safe.
-
-        Args:
-            output_path: The path to validate
-
-        Returns:
-            Resolved absolute path
-
-        Raises:
-            ValueError: If path is outside base directory (if configured)
-        """
+        """Validate that output path is safe."""
         resolved = output_path.resolve()
 
         if self._base_output_dir is not None:

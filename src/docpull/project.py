@@ -20,9 +20,7 @@ import shutil
 import sqlite3
 import tempfile
 import time
-import urllib.error
-import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -37,11 +35,13 @@ from rich.markup import escape
 from ._fileutil import atomic_write_text, file_lock
 from ._jsonutil import dict_value as _dict_value
 from ._jsonutil import read_json, write_json
+from ._jsonutil import stable_id as _stable_id
 from .accounting import RunAccounting
 from .context_aliases import context_alias_for_url, get_context_alias, list_context_aliases
 from .conversion.chunking import TokenCounter, chunk_markdown
 from .exports import export_pack
 from .frozen import FrozenArtifactError, create_run_artifact, run_fingerprints, stage_run_artifact
+from .judge import DEFAULT_ANTHROPIC_MODEL, _AnthropicMessagesClient, _JudgeTransportError
 from .models.config import (
     AuthConfig,
     AuthType,
@@ -52,6 +52,7 @@ from .models.config import (
     DocpullConfig,
     OutputConfig,
     ProfileName,
+    RenderConfig,
 )
 from .models.events import EventType, SkipReason
 from .pack_tools import (
@@ -73,9 +74,6 @@ WATCH_AD_HOC_MAX_DEPTH = 1
 SEMANTIC_MODEL_ENV = "DOCPULL_SEMANTIC_DIFF_MODEL"
 SEMANTIC_ENABLE_ENV = "DOCPULL_SEMANTIC_DIFF"
 ANTHROPIC_API_KEY_ENV = "ANTHROPIC_API_KEY"
-ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages"
-ANTHROPIC_API_VERSION = "2023-06-01"
-SEMANTIC_REQUEST_TIMEOUT_S = 60.0
 
 
 def __getattr__(name: str) -> Any:
@@ -126,7 +124,7 @@ SourceType = Literal[
     "relationship",
 ]
 OutputFormat = Literal["markdown", "ndjson", "sqlite", "context-pack"]
-SemanticMode = Literal["auto", "off", "on"]
+SemanticMode = Literal["auto", "off", "on", "local"]
 ContextTarget = Literal["cursor", "claude", "codex", "openai", "llamaindex", "langchain"]
 SourceAuthType = Literal["bearer_env", "basic_env", "cookie_env", "header_env"]
 RemoteDocumentsMode = Literal["off", "pdf"]
@@ -211,8 +209,68 @@ class ProjectSource(BaseModel):
     # ``type: pdf`` implies ``remote_documents: pdf`` unless set to ``off`` here.
     remote_documents: RemoteDocumentsMode | None = None
     remote_document_backend: RemoteDocumentBackend | None = None
+    # Keep only pages whose ``<html lang>`` falls under these tags (``en`` covers
+    # ``en-US``). Pages with no declared language are kept.
+    languages: list[str] = Field(default_factory=list)
+    # ``fallback`` renders pages that come back as JS-only shells through the local
+    # agent-browser backend. Never on unless set here; cloud backends are not used.
+    render: Literal["off", "fallback"] | None = None
+    # Regex with one group that captures the page version from the URL path, for
+    # sites the built-in guess misses. Wins over a guessed version, never over one
+    # the page declares.
+    version_pattern: str | None = None
+    # ``off`` drops versions guessed from the URL or meta tags for this source;
+    # declared versions and ``version_pattern`` matches are kept.
+    version_inference: Literal["auto", "off"] = "auto"
+    # Freshness policy: the source's records are ``aged`` when DocPull last observed
+    # them longer ago than this (``12h``, ``30d``, ``2w``). Not part of the lock.
+    stale_after: str | None = None
+    # Content age policy: records whose own page date (updated, else published) is
+    # older than this count as aged. Pages without a date are reported as undated.
+    max_content_age: str | None = None
 
     model_config = {"extra": "forbid"}
+
+    @field_validator("stale_after", "max_content_age")
+    @classmethod
+    def _validate_stale_after(cls, value: str | None) -> str | None:
+        from .freshness import FreshnessError, validate_duration
+
+        try:
+            return validate_duration(value)
+        except FreshnessError as err:
+            raise ValueError(str(err)) from err
+
+    @field_validator("version_inference", mode="before")
+    @classmethod
+    def _yaml_bool_version_inference(cls, value: Any) -> Any:
+        # YAML 1.1 reads an unquoted ``off`` as false.
+        return "off" if value is False else value
+
+    @field_validator("version_pattern")
+    @classmethod
+    def _validate_version_pattern(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if len(value) > 200:
+            raise ValueError("version_pattern must be at most 200 characters")
+        try:
+            compiled = re.compile(value)
+        except re.error as err:
+            raise ValueError(f"version_pattern is not a valid regex: {err}") from err
+        if compiled.groups != 1:
+            raise ValueError("version_pattern must have exactly one capture group")
+        return value
+
+    @field_validator("languages")
+    @classmethod
+    def _validate_languages(cls, value: list[str]) -> list[str]:
+        from .metadata_extractor import normalize_language
+
+        tags = [normalize_language(item) for item in value if item.strip()]
+        if any(not re.fullmatch(r"[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*", tag) for tag in tags):
+            raise ValueError("languages must be BCP 47 tags such as en or pt-BR")
+        return list(dict.fromkeys(tags))
 
     @property
     def is_single(self) -> bool:
@@ -311,8 +369,16 @@ class ProjectCrawlConfig(BaseModel):
     # `docpull URL --remote-documents pdf`). Sources may override it.
     remote_documents: RemoteDocumentsMode = "off"
     remote_document_backend: RemoteDocumentBackend = "auto"
+    # Seed discovery from /llms.txt and /.well-known/ai-catalog.json.
+    agent_files: bool = True
+    # One robots-checked random-path probe per host to skip soft 404 pages.
+    soft_404: bool = True
 
     model_config = {"extra": "forbid"}
+
+
+# Crawl fields added after 6.10 are written to docpull.yaml only when changed.
+_CRAWL_TIDY_DEFAULTS = {"agent_files": True, "soft_404": True}
 
 
 class ProjectPolicyConfig(BaseModel):
@@ -353,6 +419,11 @@ class ProjectCIConfig(BaseModel):
     require_rights: list[Literal["eval_generation", "redistribution", "model_training"]] = Field(
         default_factory=list
     )
+    citations: list[str] = Field(
+        default_factory=list,
+        description="Saved query results or basis files (relative to the project) to check with `impact`",
+    )
+    max_stale_citations: int = Field(0, ge=0)
 
     model_config = {"extra": "forbid"}
 
@@ -391,6 +462,36 @@ class ProjectOutputsConfig(BaseModel):
         return deduped
 
 
+class ProjectQueryConfig(BaseModel):
+    """Opt-in query settings; ``vectors`` builds a locked embedding sidecar at sync."""
+
+    vectors: bool = False
+    embedding_model: str | None = Field(None, min_length=1)
+    # ``false`` turns off ``conflicts`` flags in ``docpull query`` for this project.
+    conflicts: bool = True
+
+    model_config = {"extra": "forbid"}
+
+
+class ProjectFreshnessConfig(BaseModel):
+    """Project defaults for ``stale_after`` and ``max_content_age``; sources override them."""
+
+    stale_after: str | None = None
+    max_content_age: str | None = None
+
+    model_config = {"extra": "forbid"}
+
+    @field_validator("stale_after", "max_content_age")
+    @classmethod
+    def _validate_stale_after(cls, value: str | None) -> str | None:
+        from .freshness import FreshnessError, validate_duration
+
+        try:
+            return validate_duration(value)
+        except FreshnessError as err:
+            raise ValueError(str(err)) from err
+
+
 class ProjectConfig(BaseModel):
     """Persistent project configuration."""
 
@@ -402,8 +503,23 @@ class ProjectConfig(BaseModel):
     refresh: ProjectRefreshConfig = Field(default_factory=ProjectRefreshConfig)
     ci: ProjectCIConfig = Field(default_factory=ProjectCIConfig)
     outputs: ProjectOutputsConfig = Field(default_factory=ProjectOutputsConfig)
+    # Omitted from docpull.yaml unless set, so existing configs round-trip unchanged.
+    query: ProjectQueryConfig | None = None
+    freshness: ProjectFreshnessConfig | None = None
 
     model_config = {"extra": "forbid"}
+
+    def source_stale_after(self, source: ProjectSource) -> tuple[str | None, str | None]:
+        """Resolved ``stale_after`` for a source and the rule that set it."""
+        from .freshness import stale_after_for
+
+        return stale_after_for(
+            source.stale_after, source.type, self.freshness.stale_after if self.freshness else None
+        )
+
+    def source_max_content_age(self, source: ProjectSource) -> str | None:
+        """Resolved ``max_content_age``: the source's, else the project default. No built-in default."""
+        return source.max_content_age or (self.freshness.max_content_age if self.freshness else None)
 
     @field_validator("name")
     @classmethod
@@ -498,6 +614,25 @@ def run_add_cli(argv: list[str] | None = None) -> int:
         choices=REMOTE_DOCUMENT_BACKENDS,
         help="Local PDF parser for this source; pdfplumber keeps tables as Markdown tables",
     )
+    parser.add_argument(
+        "--language",
+        action="append",
+        dest="languages",
+        help="Keep only pages in this language (BCP 47, e.g. en). Repeat as needed",
+    )
+    parser.add_argument(
+        "--render",
+        choices=["off", "fallback"],
+        help="fallback: render JS-only pages with the local agent-browser backend",
+    )
+    parser.add_argument(
+        "--stale-after",
+        help="Freshness policy, e.g. 30d, 12h, 2w: records observed longer ago count as aged",
+    )
+    parser.add_argument(
+        "--max-content-age",
+        help="Content age policy, e.g. 365d: pages whose own date is older count as aged",
+    )
     args = parser.parse_args(argv)
     fetch_options = {
         key: value
@@ -506,6 +641,10 @@ def run_add_cli(argv: list[str] | None = None) -> int:
             "max_pages": args.max_pages,
             "remote_documents": args.remote_documents,
             "remote_document_backend": args.remote_document_backend,
+            "languages": args.languages,
+            "render": args.render,
+            "stale_after": args.stale_after,
+            "max_content_age": args.max_content_age,
         }.items()
         if value is not None
     }
@@ -538,11 +677,12 @@ def run_add_cli(argv: list[str] | None = None) -> int:
     except ProjectError as err:
         console.print("[red]Project error:[/red] " + escape(str(err)))
         return 1
-    if len(payload["sources"]) == 1:
-        source = payload["sources"][0]
-        console.print(f"[green]Source added:[/green] {source['name']} -> {source['url']}")
-    else:
-        console.print(f"[green]Sources added:[/green] {len(payload['sources'])}")
+    for source in payload["sources"]:
+        detected = source.get("detected")
+        note = f" [dim](detected {escape(str(detected['type']))})[/dim]" if detected else ""
+        console.print(
+            f"[green]Source added:[/green] {escape(source['name'])} -> {escape(source['url'])}{note}"
+        )
     return 0
 
 
@@ -651,6 +791,14 @@ def run_sync_cli(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Record that source discovery should be refreshed before future syncs",
     )
+    parser.add_argument(
+        "--vectors",
+        action="store_true",
+        help="Also build a locked embedding sidecar for hybrid query this run (docpull[vectors])",
+    )
+    from .run_outputs import add_output_arguments, emit_run_outputs
+
+    add_output_arguments(parser)
     args = parser.parse_args(argv)
     console = Console()
     try:
@@ -659,10 +807,18 @@ def run_sync_cli(argv: list[str] | None = None) -> int:
             run_id=args.run_id,
             dry_run=args.dry_run,
             update_discovery=args.update_discovery,
+            vectors=args.vectors,
         )
     except ProjectError as err:
         console.print("[red]Project error:[/red] " + escape(str(err)))
         return 1
+    emit_run_outputs(
+        "sync",
+        {**payload, "sources": _read_run_source_health(payload)},
+        metrics_out=args.metrics_out,
+        events_out=args.events_out,
+        labels={"project": payload.get("project")},
+    )
     if args.json_output:
         console.print_json(data=payload)
     else:
@@ -678,6 +834,9 @@ def run_sync_cli(argv: list[str] | None = None) -> int:
             f"{payload['run_id']} docs={summary['document_count']} "
             f"chunks={summary['chunk_count']} failed={summary['failed_count']}"
         )
+        vectors_status = payload.get("vectors")
+        if isinstance(vectors_status, dict) and vectors_status.get("warning"):
+            console.print("[yellow]Warning:[/yellow] " + escape(str(vectors_status["warning"])))
     if payload.get("status") == "dry_run":
         return 0
     # Exit status follows the reported status: only "success" exits 0. Failed or
@@ -685,11 +844,29 @@ def run_sync_cli(argv: list[str] | None = None) -> int:
     return 0 if payload.get("status") == "success" else 1
 
 
+def _read_run_source_health(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    run_id = payload.get("run_id")
+    if not isinstance(run_id, str) or not re.fullmatch(r"[A-Za-z0-9._-]+", run_id):
+        return []
+    try:
+        run_dir = project_paths(find_project_root(Path.cwd())).runs / run_id
+    except ProjectError:
+        return []
+    health = _read_json(run_dir / "source-health.json", default={})
+    sources = health.get("sources") if isinstance(health, dict) else None
+    return [item for item in sources or [] if isinstance(item, dict)]
+
+
 def run_diff_cli(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="docpull diff", description="Diff project runs")
     parser.add_argument("--from", dest="from_run_id", help="Older run ID")
     parser.add_argument("--to", dest="to_run_id", help="Newer run ID")
-    parser.add_argument("--semantic", choices=["auto", "off", "on"], default="auto")
+    parser.add_argument(
+        "--semantic",
+        choices=["auto", "off", "on", "local"],
+        default="auto",
+        help="local: offline heuristic summary; on: BYOK model summary; auto: model if configured",
+    )
     parser.add_argument("--json", action="store_true", dest="json_output")
     args = parser.parse_args(argv)
     console = Console()
@@ -905,6 +1082,10 @@ def add_source(
     max_pages: int | None = None,
     remote_documents: str | None = None,
     remote_document_backend: str | None = None,
+    languages: list[str] | None = None,
+    render: str | None = None,
+    stale_after: str | None = None,
+    max_content_age: str | None = None,
 ) -> dict[str, Any]:
     project_root = find_project_root(root or Path.cwd())
     config = load_project_config(project_root)
@@ -920,6 +1101,10 @@ def add_source(
                 "max_pages": max_pages,
                 "remote_documents": remote_documents,
                 "remote_document_backend": remote_document_backend,
+                "languages": languages or [],
+                "render": render,
+                "stale_after": stale_after,
+                "max_content_age": max_content_age,
             }
         )
     except ValidationError as err:
@@ -955,6 +1140,10 @@ def add_sources(
     max_pages: int | None = None,
     remote_documents: str | None = None,
     remote_document_backend: str | None = None,
+    languages: list[str] | None = None,
+    render: str | None = None,
+    stale_after: str | None = None,
+    max_content_age: str | None = None,
 ) -> dict[str, Any]:
     """Add one or more URL or alias sources to a project."""
 
@@ -985,6 +1174,10 @@ def add_sources(
             max_pages=max_pages,
             remote_documents=remote_documents,
             remote_document_backend=remote_document_backend,
+            languages=languages,
+            render=render,
+            stale_after=stale_after,
+            max_content_age=max_content_age,
         )
         if spec["alias"] and (discover or bool(spec["discover"])):
             config = load_project_config(project_root)
@@ -1003,6 +1196,8 @@ def add_sources(
         if spec["alias"]:
             source_payload["alias"] = spec["alias"]
             source_payload["alias_title"] = spec["title"]
+        if spec.get("detected"):
+            source_payload["detected"] = spec["detected"]
         added.append(source_payload)
     return {
         "schema_version": PROJECT_SCHEMA_VERSION,
@@ -1187,7 +1382,18 @@ def sync_project(
     dry_run: bool = False,
     update_discovery: bool = False,
     root: Path | None = None,
+    source_names: list[str] | None = None,
+    carry_forward: bool = False,
+    vectors: bool = False,
 ) -> dict[str, Any]:
+    """Sync project sources.
+
+    ``source_names`` limits fetching to those sources. With ``carry_forward``,
+    every other configured source keeps its records from the locked run, so the
+    new run is complete and may move the lock (``docpull update`` / ``remove``).
+    ``vectors`` builds the locked embedding sidecar for this run even when
+    ``query.vectors`` is off in docpull.yaml.
+    """
     project_root = find_project_root(root or Path.cwd())
     paths = ensure_project_dirs(project_root)
     # One sync per project at a time: runs, the lockfile, latest-run and the index
@@ -1199,7 +1405,481 @@ def sync_project(
             run_id=run_id,
             dry_run=dry_run,
             update_discovery=update_discovery,
+            source_names=source_names,
+            carry_forward=carry_forward,
+            vectors=vectors,
         )
+
+
+def update_project(
+    source_names: list[str] | None = None,
+    *,
+    run_id: str | None = None,
+    dry_run: bool = False,
+    root: Path | None = None,
+) -> dict[str, Any]:
+    """Refetch ``source_names`` (all when empty) and pin a lock covering every source.
+
+    Unlike ``sync --source``, sources that are not named keep their locked
+    records, so the resulting run is complete and moves the lock.
+    """
+    if not source_names:
+        return sync_project(run_id=run_id, dry_run=dry_run, root=root)
+    return sync_project(
+        source_names=source_names,
+        carry_forward=True,
+        run_id=run_id,
+        dry_run=dry_run,
+        root=root,
+    )
+
+
+def remove_sources(
+    names: list[str],
+    *,
+    purge_cache: bool = False,
+    root: Path | None = None,
+) -> dict[str, Any]:
+    """Remove sources from ``docpull.yaml`` and re-pin the lock without them.
+
+    When a lock exists, a new run carries the remaining sources' locked records
+    forward without fetching, so ``install`` and ``query`` stay consistent.
+    """
+    if not names:
+        raise ProjectError("At least one source name is required")
+    project_root = find_project_root(root or Path.cwd())
+    config = load_project_config(project_root)
+    removed = _selected_sources(config, names)
+    removed_names = {source.name for source in removed}
+    updated = config.model_copy(
+        update={"sources": [source for source in config.sources if source.name not in removed_names]}
+    )
+    paths = project_paths(project_root)
+    run_payload: dict[str, Any] | None = None
+    with file_lock(ensure_project_dirs(project_root).state / _SYNC_LOCK_FILENAME):
+        lock = _read_context_lock(paths.context_lock)
+        save_project_config(project_root, updated)
+        ensure_project_index(project_root, updated)
+        if lock and lock.get("run_id"):
+            run_payload = _sync_project_locked(
+                project_root=project_root,
+                source_name=None,
+                run_id=None,
+                dry_run=False,
+                update_discovery=False,
+                source_names=[],
+                carry_forward=True,
+            )
+        elif lock:
+            _write_context_lock(project_root=project_root, config=updated, run_id=None)
+    purged: list[str] = []
+    if purge_cache:
+        cache_root = paths.cache.resolve()
+        for name in sorted(removed_names):
+            target = (paths.cache / name).resolve()
+            if target.parent == cache_root and target.is_dir():
+                shutil.rmtree(target)
+                purged.append(name)
+    result: dict[str, Any] = {
+        "schema_version": PROJECT_SCHEMA_VERSION,
+        "project": updated.name,
+        "removed": sorted(removed_names),
+        "remaining_source_count": len(updated.sources),
+        "cache_purged": purged,
+    }
+    if run_payload is not None:
+        result["run_id"] = run_payload["run_id"]
+        result["status"] = run_payload["status"]
+    return result
+
+
+_OUTDATED_DEFAULT_MAX_PROBES = 200
+
+
+def outdated_by_age(
+    source_names: list[str] | None = None,
+    *,
+    root: Path | None = None,
+    now: Any = None,
+) -> dict[str, Any]:
+    """Report each source's freshness from the locked run. No network, never writes."""
+    from .freshness import age_report
+
+    project_root = find_project_root(root or Path.cwd())
+    config = load_project_config(project_root)
+    selected = _selected_sources(config, source_names or None)
+    lock = _read_context_lock(project_paths(project_root).context_lock)
+    locked_run_id = str(lock["run_id"]) if lock and lock.get("run_id") else None
+    records = _read_run_records_for_lock(project_root, locked_run_id)
+    sources = []
+    for source in selected:
+        stale_after, rule = config.source_stale_after(source)
+        sources.append(
+            {
+                "name": source.name,
+                "type": source.type,
+                "stale_after": stale_after,
+                "stale_after_rule": rule,
+                "max_content_age": config.source_max_content_age(source),
+            }
+        )
+    report = age_report(sources, records, now=now)
+    summary: dict[str, int] = {}
+    for item in report:
+        summary[item["status"]] = summary.get(item["status"], 0) + 1
+    return {
+        "schema_version": PROJECT_SCHEMA_VERSION,
+        "project": config.name,
+        "locked_run_id": locked_run_id,
+        "mode": "age",
+        "summary": summary,
+        "sources": report,
+    }
+
+
+def outdated_project(
+    source_names: list[str] | None = None,
+    *,
+    full: bool = False,
+    mode: str | None = None,
+    max_probes: int = _OUTDATED_DEFAULT_MAX_PROBES,
+    root: Path | None = None,
+) -> dict[str, Any]:
+    """Compare live sources with the locked run without touching docpull.yaml, runs, or the lock.
+
+    ``mode="probe"`` (the default) fetches each crawl source's entry URL through
+    the normal pipeline (robots, SSRF guards) and compares its content hash with
+    the locked record. ``mode="sitemap"`` checks every locked page of a crawl
+    source: sitemap ``<lastmod>`` dates first, then conditional requests with
+    cached validators, then a pipeline refetch, at most ``max_probes`` network
+    probes per source. ``mode="full"`` (or ``full=True``) refetches every source
+    in a scratch directory and compares complete URL/hash sets. Package, repo
+    and openapi sources get a cheap registry, Git ref, or spec hash check in
+    probe and sitemap modes; other typed sources need ``full``.
+    """
+    resolved_mode = _outdated_mode(mode, full)
+    if max_probes < 0:
+        raise ProjectError("--max-probes must be zero or more")
+    full = resolved_mode == "full"
+    project_root = find_project_root(root or Path.cwd())
+    config = load_project_config(project_root)
+    paths = ensure_project_dirs(project_root)
+    selected = _selected_sources(config, source_names or None)
+    lock = _read_context_lock(paths.context_lock)
+    locked_run_id = str(lock["run_id"]) if lock and lock.get("run_id") else None
+    locked_records = _read_run_records_for_lock(project_root, locked_run_id)
+    locked_by_source: dict[str, dict[str, str]] = {}
+    locked_rows_by_source: dict[str, list[dict[str, Any]]] = {}
+    for record in locked_records:
+        locked_by_source.setdefault(_record_source_name(record), {})[str(record.get("url") or "")] = str(
+            record.get("content_hash") or ""
+        )
+        locked_rows_by_source.setdefault(_record_source_name(record), []).append(record)
+    entries: list[dict[str, Any]] = []
+    with tempfile.TemporaryDirectory(prefix="outdated-", dir=paths.state) as scratch:
+        for source in selected:
+            locked = locked_by_source.get(source.name, {})
+            locked_rows = locked_rows_by_source.get(source.name, [])
+            entry: dict[str, Any] = {
+                "source_name": source.name,
+                "url": source.url,
+                "mode": resolved_mode,
+                "locked_document_count": len(locked),
+            }
+            if source.type in TYPED_PROJECT_SOURCE_TYPES and not full:
+                from .outdated_probe import probe_typed_source
+
+                entries.append({**entry, **probe_typed_source(source.type, source.url, locked_rows)})
+                continue
+            if resolved_mode == "sitemap" and source.type in CRAWL_SOURCE_TYPES and locked:
+                entries.append(
+                    {
+                        **entry,
+                        **_outdated_sitemap_source(
+                            project_root=project_root,
+                            config=config,
+                            source=source,
+                            locked_rows=locked_rows,
+                            output_dir=Path(scratch) / source.name,
+                            max_probes=max_probes,
+                        ),
+                    }
+                )
+                continue
+            probe = source
+            if not full and source.type in CRAWL_SOURCE_TYPES:
+                probe = source.model_copy(update={"single": True, "discover": False, "discovered_urls": []})
+            try:
+                result = asyncio.run(
+                    _sync_source(
+                        project_root=project_root,
+                        config=config,
+                        source=probe,
+                        output_dir=Path(scratch) / source.name,
+                    )
+                )
+            except Exception as err:  # noqa: BLE001
+                entries.append({**entry, "status": "error", "error": str(err)})
+                continue
+            live = {str(r.get("url") or ""): str(r.get("content_hash") or "") for r in result["records"]}
+            if result["errors"] and not live:
+                entries.append({**entry, "status": "error", "error": result["errors"][-1].get("error")})
+                continue
+            if source.type in TYPED_PROJECT_SOURCE_TYPES:
+                from .outdated_probe import typed_record_state, typed_state_fields
+
+                entry.update(
+                    typed_state_fields(
+                        source.type,
+                        typed_record_state(source.type, locked_rows),
+                        typed_record_state(source.type, result["records"]),
+                    )
+                )
+            if not locked:
+                entries.append({**entry, "status": "new", "live_document_count": len(live)})
+                continue
+            compared = live if full else {url: digest for url, digest in live.items() if url in locked}
+            changed = sorted(
+                url for url, digest in compared.items() if url in locked and locked[url] != digest
+            )
+            added = sorted(set(live) - set(locked)) if full else []
+            removed = sorted(set(locked) - set(live)) if full else []
+            status = "outdated" if changed or added or removed else "current"
+            if not full and not compared:
+                status = "unknown"
+            entries.append(
+                {
+                    **entry,
+                    "status": status,
+                    "checked_urls": sorted(compared),
+                    "changed_urls": changed,
+                    "added_urls": added,
+                    "removed_urls": removed,
+                }
+            )
+    counts: dict[str, int] = {}
+    for item in entries:
+        counts[item["status"]] = counts.get(item["status"], 0) + 1
+    return {
+        "schema_version": PROJECT_SCHEMA_VERSION,
+        "project": config.name,
+        "locked_run_id": locked_run_id,
+        "mode": resolved_mode,
+        "summary": counts,
+        "sources": entries,
+    }
+
+
+_OUTDATED_MODES = ("probe", "sitemap", "full")
+
+
+def _outdated_mode(mode: str | None, full: bool) -> str:
+    if mode is None:
+        return "full" if full else "probe"
+    if mode not in _OUTDATED_MODES:
+        raise ProjectError(f"Unknown outdated mode: {mode!r} (use probe, sitemap, or full)")
+    if full and mode != "full":
+        raise ProjectError("full=True conflicts with mode=" + repr(mode))
+    return mode
+
+
+def _outdated_sitemap_source(
+    *,
+    project_root: Path,
+    config: ProjectConfig,
+    source: ProjectSource,
+    locked_rows: list[dict[str, Any]],
+    output_dir: Path,
+    max_probes: int,
+) -> dict[str, Any]:
+    """``outdated --sitemap`` for one crawl source with a locked run."""
+    from .outdated_probe import (
+        LockedPage,
+        finish_sitemap_check,
+        read_cache_validators,
+        record_fetched_at,
+        sitemap_check,
+    )
+
+    locked: dict[str, LockedPage] = {}
+    for record in locked_rows:
+        url = str(record.get("url") or "")
+        if url:
+            locked[url] = LockedPage(
+                url=url,
+                content_hash=str(record.get("content_hash") or ""),
+                fetched_at=record_fetched_at(record),
+            )
+    validators = read_cache_validators(project_paths(project_root).cache / source.name)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    fetch_config = _fetch_config(project_root, config, source, output_dir)
+
+    async def run() -> Any:
+        async with _fetcher_class()(fetch_config) as fetcher:
+            return await sitemap_check(
+                fetcher,
+                start_url=source.url,
+                locked=locked,
+                validators=validators,
+                max_checks=source.effective_max_pages(config.crawl),
+                max_probes=max_probes,
+            )
+
+    try:
+        check = asyncio.run(run())
+    except Exception as err:  # noqa: BLE001
+        return {"status": "error", "error": str(err)}
+    records_path = output_dir / "documents.ndjson"
+    live_hashes: dict[str, str] = {}
+    for record in _read_jsonl(records_path) if records_path.exists() else []:
+        normalized = _normalize_project_record(record, source)
+        live_hashes[str(normalized.get("url") or "")] = str(normalized.get("content_hash") or "")
+    return finish_sitemap_check(check, locked, live_hashes)
+
+
+def _print_outdated(console: Console, payload: dict[str, Any]) -> None:
+    for item in payload["sources"]:
+        status = item["status"]
+        color = {"current": "green", "outdated": "yellow", "new": "yellow"}.get(status, "red")
+        if status in {"unchecked", "unknown"}:
+            color = "dim"
+        detail = ""
+        if item.get("changed_urls") or item.get("added_urls") or item.get("removed_urls"):
+            detail = (
+                f" ~{len(item.get('changed_urls', []))} +{len(item.get('added_urls', []))}"
+                f" -{len(item.get('removed_urls', []))}"
+            )
+        elif item.get("error") or item.get("reason"):
+            detail = " " + escape(str(item.get("error") or item.get("reason")))
+        for key in ("version", "ref", "commit", "spec_hash"):
+            locked_value, live_value = item.get(f"locked_{key}"), item.get(f"live_{key}")
+            if locked_value != live_value and (locked_value or live_value):
+                width = 12 if key in {"commit", "spec_hash"} else None
+                old_text, new_text = (str(v)[:width] if v else str(v) for v in (locked_value, live_value))
+                detail += f" {key} {escape(old_text)} -> {escape(new_text)}"
+        if item.get("possibly_removed_urls"):
+            detail += f" ?{len(item['possibly_removed_urls'])} possibly removed"
+        if item.get("unchecked_urls"):
+            detail += f" ({item['unchecked_urls']} unchecked)"
+        console.print(f"[{color}]{status:9}[/{color}] {escape(item['source_name'])}{detail}")
+
+
+def run_remove_cli(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="docpull remove", description="Remove sources and re-pin the lockfile without them"
+    )
+    parser.add_argument("names", nargs="+", help="Source names from docpull.yaml")
+    parser.add_argument("--purge-cache", action="store_true", help="Also delete the sources' fetch cache")
+    parser.add_argument("--json", action="store_true", dest="json_output")
+    args = parser.parse_args(argv)
+    console = Console()
+    try:
+        payload = remove_sources(args.names, purge_cache=args.purge_cache)
+    except ProjectError as err:
+        console.print("[red]Project error:[/red] " + escape(str(err)))
+        return 1
+    if args.json_output:
+        console.print_json(data=payload)
+    else:
+        run_note = f" run={payload['run_id']}" if payload.get("run_id") else ""
+        console.print(
+            f"[green]Removed:[/green] {escape(', '.join(payload['removed']))} "
+            f"remaining={payload['remaining_source_count']}{run_note}"
+        )
+    return 0
+
+
+def run_update_cli(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="docpull update",
+        description="Refetch named sources (or all) and pin a complete lockfile",
+    )
+    parser.add_argument("names", nargs="*", help="Source names to refetch; omit to update all")
+    parser.add_argument("--run-id", help="Explicit run ID")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--json", action="store_true", dest="json_output")
+    args = parser.parse_args(argv)
+    console = Console()
+    try:
+        payload = update_project(args.names, run_id=args.run_id, dry_run=args.dry_run)
+    except ProjectError as err:
+        console.print("[red]Project error:[/red] " + escape(str(err)))
+        return 1
+    if args.json_output:
+        console.print_json(data=payload)
+    else:
+        summary = payload["summary"]
+        console.print(
+            f"Project update ({escape(str(payload.get('status')))}): {payload['run_id']} "
+            f"docs={summary['document_count']} failed={summary['failed_count']}"
+        )
+    if payload.get("status") == "dry_run":
+        return 0
+    return 0 if payload.get("status") == "success" else 1
+
+
+def run_outdated_cli(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="docpull outdated",
+        description="Check which sources changed upstream since the locked run",
+    )
+    parser.add_argument("names", nargs="*", help="Source names to check; omit to check all")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--full", action="store_true", help="Refetch every page instead of the entry URL")
+    modes.add_argument(
+        "--sitemap",
+        action="store_true",
+        help="Check every locked page via sitemap lastmod, then conditional requests",
+    )
+    parser.add_argument(
+        "--max-probes",
+        type=int,
+        default=_OUTDATED_DEFAULT_MAX_PROBES,
+        help="With --sitemap: network checks per source before the rest count as unchecked",
+    )
+    modes.add_argument(
+        "--by-age",
+        action="store_true",
+        help="Offline: report sources past their stale_after or max_content_age",
+    )
+    parser.add_argument("--json", action="store_true", dest="json_output")
+    args = parser.parse_args(argv)
+    console = Console()
+    if args.by_age:
+        try:
+            payload = outdated_by_age(args.names or None)
+        except ProjectError as err:
+            console.print("[red]Project error:[/red] " + escape(str(err)))
+            return 1
+        if args.json_output:
+            console.print_json(data=payload)
+        else:
+            for item in payload["sources"]:
+                color = {"fresh": "green", "aged": "yellow"}.get(item["status"], "dim")
+                age = f" {item['age_days']}d old" if item.get("age_days") is not None else ""
+                policy = f" (stale_after {item['stale_after']})" if item.get("stale_after") else ""
+                aged = f" {len(item['aged_urls'])} aged" if item["aged_urls"] else ""
+                if item.get("old_content_urls"):
+                    aged += f" {len(item['old_content_urls'])} old content"
+                if item.get("undated_count"):
+                    aged += f" {item['undated_count']} undated"
+                console.print(
+                    f"[{color}]{item['status']:9}[/{color}] {escape(item['source_name'])}{age}{policy}{aged}"
+                )
+        return 1 if any(item["status"] == "aged" for item in payload["sources"]) else 0
+    mode = "full" if args.full else "sitemap" if args.sitemap else "probe"
+    try:
+        payload = outdated_project(args.names or None, mode=mode, max_probes=args.max_probes)
+    except ProjectError as err:
+        console.print("[red]Project error:[/red] " + escape(str(err)))
+        return 1
+    if args.json_output:
+        console.print_json(data=payload)
+    else:
+        _print_outdated(console, payload)
+    # Like `npm outdated`: non-zero when anything needs attention.
+    attention = {"outdated", "new", "error"}
+    return 1 if any(item["status"] in attention for item in payload["sources"]) else 0
 
 
 def _sync_project_locked(
@@ -1209,11 +1889,19 @@ def _sync_project_locked(
     run_id: str | None,
     dry_run: bool,
     update_discovery: bool,
+    source_names: list[str] | None = None,
+    carry_forward: bool = False,
+    vectors: bool = False,
 ) -> dict[str, Any]:
     config = load_project_config(project_root)
-    if not config.sources:
+    if not config.sources and not carry_forward:
         raise ProjectError("Project has no sources. Add one with `docpull add URL`.")
-    selected = _selected_sources(config, source_name)
+    selection = source_names if source_names is not None else ([source_name] if source_name else None)
+    selected = _selected_sources(config, selection)
+    carried_records: list[dict[str, Any]] = []
+    carried_health: list[dict[str, Any]] = []
+    if carry_forward:
+        carried_records, carried_health = _carried_source_records(project_root, config, selected)
     discovery_refresh_names = [source.name for source in selected if source.discover]
     pending_config: ProjectConfig | None = None
     if not dry_run and (update_discovery or discovery_refresh_names):
@@ -1221,7 +1909,7 @@ def _sync_project_locked(
         config = _refresh_project_discovery(project_root, config, source_names=refresh_names)
         # docpull.yaml is persisted only with a successful run, together with the lock.
         pending_config = config
-        selected = _selected_sources(config, source_name)
+        selected = _selected_sources(config, selection)
     _validate_auth_ready(selected)
     paths = ensure_project_dirs(project_root)
     ensure_project_index(project_root, config)
@@ -1249,6 +1937,7 @@ def _sync_project_locked(
     if dry_run:
         for source in selected:
             source_health.append(_source_health(source, status="planned"))
+        source_health.extend(carried_health)
         return _finalize_project_run(
             project_root=project_root,
             config=config,
@@ -1288,9 +1977,10 @@ def _sync_project_locked(
             source_health.append(_source_health(source, status="error", failed_count=1, last_error=str(err)))
             continue
 
-        records.extend(result["records"])
+        source_records, language_skips = _filter_languages(source, result["records"])
+        records.extend(source_records)
         source_errors = result["errors"]
-        source_skips = result["skips"]
+        source_skips = [*result["skips"], *language_skips]
         errors.extend(source_errors)
         skip_entries.extend(source_skips)
         stats = result["stats"]
@@ -1301,14 +1991,20 @@ def _sync_project_locked(
             _source_health(
                 source,
                 status=health_status,
-                document_count=len(result["records"]),
+                document_count=len(source_records),
                 failed_count=len(source_errors),
                 skipped_count=len(source_skips),
                 robots_blocked_count=int(stats.get("robots_blocked", 0)),
                 last_error=source_errors[-1].get("error") if source_errors else None,
+                js_required_count=sum(1 for s in source_skips if s.get("reason") == "js_only_spa"),
+                language_filtered_count=len(language_skips),
+                signals=result.get("signals") or {},
+                soft_404_count=sum(1 for s in source_skips if s.get("reason") == "soft_404"),
             )
         )
 
+    records.extend(carried_records)
+    source_health.extend(carried_health)
     records = _dedupe_project_records(records, config=config)
     final_counts = _record_counts_by_source(records)
     source_health = [
@@ -1316,7 +2012,7 @@ def _sync_project_locked(
             **item,
             "document_count": final_counts.get(str(item.get("source_name") or ""), 0),
         }
-        if item.get("status") in {"ok", "degraded"}
+        if item.get("status") in {"ok", "degraded", "carried"}
         else item
         for item in source_health
     ]
@@ -1337,8 +2033,10 @@ def _sync_project_locked(
         source_health=source_health,
         fetch_stats=fetch_stats,
         update_discovery=update_discovery,
-        pin_lock=source_name is None and not any(e.get("type") == "source_sync_failed" for e in errors),
+        pin_lock=(carry_forward or selection is None)
+        and not any(e.get("type") == "source_sync_failed" for e in errors),
         pending_config=pending_config,
+        vectors=vectors,
     )
 
 
@@ -1364,8 +2062,10 @@ def diff_project(
     except PackToolError as err:
         raise ProjectError(str(err)) from err
 
-    old_records = _records_by_url(_read_jsonl(old_run_dir / "documents.ndjson"))
-    new_records = _records_by_url(_read_jsonl(new_run_dir / "documents.ndjson"))
+    old_rows = _read_jsonl(old_run_dir / "documents.ndjson")
+    new_rows = _read_jsonl(new_run_dir / "documents.ndjson")
+    old_records = _records_by_url(old_rows)
+    new_records = _records_by_url(new_rows)
     likely_api = _likely_api_behavior_changes(base, old_records, new_records)
     pricing = _pricing_changes(base, old_records, new_records)
     health_delta = _source_health_delta(
@@ -1377,6 +2077,8 @@ def diff_project(
         config=config,
         mode=_semantic_mode(semantic),
         client=semantic_client,
+        likely_api=likely_api,
+        pricing=pricing,
     )
     payload = {
         **base,
@@ -1397,6 +2099,10 @@ def diff_project(
         "source_health_delta": health_delta,
         "semantic": semantic_payload,
     }
+    typed_changes = _typed_source_changes(old_run_dir, new_run_dir, old_rows, new_rows)
+    if typed_changes:
+        # Only present when something moved, so diffs without typed changes stay byte-identical.
+        payload["typed_changes"] = typed_changes
     diff_path = new_run_dir / "project.diff.json"
     semantic_diff_path = new_run_dir / "semantic.diff.json"
     change_events_path = new_run_dir / "change.events.jsonl"
@@ -1408,9 +2114,83 @@ def diff_project(
 
     write_change_events(change_events_path, list(payload.get("change_events") or []))
     _write_json(diff_path, payload)
-    markdown_path.write_text(_project_diff_markdown(payload), encoding="utf-8")
+    markdown = _project_diff_markdown(payload)
+    if typed_changes:
+        markdown = markdown.rstrip("\n") + "\n\n" + _typed_changes_markdown(typed_changes)
+    markdown_path.write_text(markdown, encoding="utf-8")
     _index_diff(project_root, payload)
     return payload
+
+
+def _typed_source_changes(
+    old_run_dir: Path,
+    new_run_dir: Path,
+    old_rows: list[dict[str, Any]],
+    new_rows: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Structured OpenAPI and package changes for typed sources present in both runs."""
+    from .outdated_probe import typed_record_state
+    from .typed_diff import openapi_diff, package_diff, spec_from_openapi_records
+
+    def by_source(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for row in rows:
+            source_type = str(_dict_value(row.get("metadata")).get("docpull_source_type") or "")
+            if source_type in {"openapi", "package"}:
+                grouped.setdefault(_record_source_name(row), []).append(row)
+        return grouped
+
+    def raw_spec(run_dir: Path, source_name: str) -> dict[str, Any] | None:
+        spec = _read_json(run_dir / "_fetch" / source_name / "openapi.spec.json", default=None)
+        return spec if isinstance(spec, dict) else None
+
+    old_by_source, new_by_source = by_source(old_rows), by_source(new_rows)
+    changes: list[dict[str, Any]] = []
+    for name in sorted(set(old_by_source) & set(new_by_source)):
+        old_group, new_group = old_by_source[name], new_by_source[name]
+        if {str(r.get("content_hash") or "") for r in old_group} == {
+            str(r.get("content_hash") or "") for r in new_group
+        }:
+            continue
+        metadata = _dict_value(new_group[0].get("metadata"))
+        kind = str(metadata.get("docpull_source_type") or "")
+        if kind == "openapi":
+            old_spec, new_spec = raw_spec(old_run_dir, name), raw_spec(new_run_dir, name)
+            spec_source = "spec"
+            if old_spec is None or new_spec is None:
+                # Compare like with like: rebuild both from records when either spec file is gone.
+                old_spec = spec_from_openapi_records(old_group)
+                new_spec = spec_from_openapi_records(new_group)
+                spec_source = "records"
+            result = openapi_diff(old_spec, new_spec)
+            url = str(metadata.get("source_url") or new_group[0].get("url") or "")
+            extra: dict[str, Any] = {"compared_from": spec_source}
+        else:
+            result = package_diff(
+                typed_record_state("package", old_group) or {},
+                typed_record_state("package", new_group) or {},
+            )
+            url = str(metadata.get("registry_url") or new_group[0].get("url") or "")
+            extra = {}
+        if result["changes"]:
+            changes.append({"source_name": name, "url": url, "kind": kind, **result, **extra})
+    return changes
+
+
+def _typed_changes_markdown(typed_changes: list[dict[str, Any]]) -> str:
+    lines = ["## Typed Source Changes", ""]
+    for item in typed_changes:
+        breaking = [change for change in item["changes"] if change.get("breaking")]
+        lines.append(
+            f"- {item['source_name']} ({item['kind']}): {len(item['changes'])} changes, "
+            f"{len(breaking)} breaking"
+        )
+        for change in breaking:
+            keys = ("method", "path", "status", "in", "name", "location")
+            where = " ".join(str(change[key]) for key in keys if change.get(key))
+            detail = f" ({change['from']} -> {change['to']})" if "from" in change and "to" in change else ""
+            lines.append(f"  - BREAKING {change['type']}: {where}{detail}".rstrip())
+    return "\n".join(lines) + "\n"
 
 
 def project_status(*, root: Path | None = None) -> dict[str, Any]:
@@ -1831,8 +2611,9 @@ async def _sync_source(
     skips: list[dict[str, Any]] = []
     robots_blocked = 0
     max_pages = source.effective_max_pages(config.crawl)
+    crawled_explicit = bool(source.is_single or source.discovered_urls)
     async with _fetcher_class()(fetch_config) as fetcher:
-        if source.is_single or source.discovered_urls:
+        if crawled_explicit:
             urls = [source.url] if source.is_single else _unique_urls([source.url, *source.discovered_urls])
             if max_pages is not None:
                 urls = urls[:max_pages]
@@ -1893,11 +2674,15 @@ async def _sync_source(
         "http_request_count": int(getattr(fetcher.stats, "pages_fetched", 0))
         + int(getattr(fetcher.stats, "pages_failed", 0)),
     }
+    signals_fn = getattr(fetcher, "discovery_signals", None)
+    # Explicit URL lists skip discovery, so only a crawl reports site files.
+    signals = signals_fn() if callable(signals_fn) and not crawled_explicit else {}
     return {
         "records": normalized,
         "errors": errors,
         "skips": skips,
         "stats": stats,
+        "signals": signals if isinstance(signals, dict) else {},
     }
 
 
@@ -2151,6 +2936,8 @@ def _fetch_config(
             include_paths=config.crawl.include_paths,
             exclude_paths=config.crawl.exclude_paths,
             streaming_discovery=config.crawl.streaming_discovery,
+            agent_files=config.crawl.agent_files,
+            soft_404=config.crawl.soft_404,
         ),
         output=OutputConfig(
             directory=output_dir,
@@ -2169,6 +2956,11 @@ def _fetch_config(
         ),
         budget=BudgetConfig(maximum_paid_cost_usd=config.budget.maximum_paid_cost_usd),
         auth=_resolve_source_auth(source),
+        render=(
+            RenderConfig(mode="fallback", backend="agent-browser")
+            if source.render == "fallback"
+            else RenderConfig()
+        ),
     )
 
 
@@ -2188,9 +2980,14 @@ def _finalize_project_run(
     update_discovery: bool,
     pin_lock: bool = True,
     pending_config: ProjectConfig | None = None,
+    vectors: bool = False,
 ) -> dict[str, Any]:
     paths = project_paths(project_root)
     finished_at = utc_now_iso()
+    from .freshness import annotate_record_dates
+
+    for record in records:
+        annotate_record_dates(record)
     source_entries = _write_run_sources(run_dir, records)
     chunks = _build_chunks(records)
     _write_jsonl(run_dir / "documents.jsonl", records)
@@ -2266,7 +3063,9 @@ def _finalize_project_run(
             }
     usable = status in {"success", "partial"}
     run_payload["complete"] = (
-        status == "success" and not errors and all(item.get("status") == "ok" for item in source_health)
+        status == "success"
+        and not errors
+        and all(item.get("status") in {"ok", "carried"} for item in source_health)
     )
     _write_json(run_dir / "run.json", run_payload)
     # Refreshed discovery reaches docpull.yaml only with a successful run, written
@@ -2276,18 +3075,30 @@ def _finalize_project_run(
     # Only a successful, complete run may move the lock; dry, failed, scoped and
     # source-dropping runs keep the previous pin so it never loses pinned evidence.
     # A crash after this point is reconciled by ``_reconcile_locked_run``.
+    query_config = config.query or ProjectQueryConfig()
+    want_vectors = status != "dry_run" and (vectors or query_config.vectors)
+    vectors_status: dict[str, Any] | None = {} if want_vectors else None
     if usable and pin_lock:
         lock_payload = _write_context_lock(
             project_root=project_root,
             config=config,
             run_id=run_id,
             records=records,
+            vectors_status=vectors_status,
+            embedding_model=query_config.embedding_model,
         )
         run_payload["context_lock_hash"] = lock_payload.get("lock_hash")
         _write_json(run_dir / "run.json", run_payload)
     if usable:
         atomic_write_text(paths.latest_run, run_id + "\n")
     _index_run(project_root, config, run_payload, records, chunks, errors, source_health)
+    if vectors_status is not None:
+        # Reported on the sync result only: run.json and source health are archived
+        # evidence that frozen install compares byte for byte.
+        run_payload["vectors"] = vectors_status or {
+            "status": "skipped",
+            "warning": "Vector sidecar skipped: this run did not move the lock",
+        }
     return run_payload
 
 
@@ -2436,9 +3247,21 @@ def load_project_config(root: Path) -> ProjectConfig:
 def save_project_config(root: Path, config: ProjectConfig) -> None:
     paths = project_paths(root)
     data = config.model_dump(mode="json")
+    if data.get("query") is None:
+        data.pop("query", None)
+    if data.get("freshness") is None:
+        data.pop("freshness", None)
+    crawl = data.get("crawl")
+    if isinstance(crawl, dict):
+        for field, default in _CRAWL_TIDY_DEFAULTS.items():
+            if crawl.get(field) == default:
+                crawl.pop(field, None)
     for source in data.get("sources") or []:
         # Keep docpull.yaml tidy: unset per-source fetch options are omitted.
         for field in _SOURCE_FETCH_OPTION_FIELDS:
+            if source.get(field) is None or _fetch_option_default(field, source.get(field)):
+                source.pop(field, None)
+        for field in ("stale_after", "max_content_age"):
             if source.get(field) is None:
                 source.pop(field, None)
     text = yaml.safe_dump(data, sort_keys=False)
@@ -2447,8 +3270,7 @@ def save_project_config(root: Path, config: ProjectConfig) -> None:
 
 def ensure_project_index(root: Path, config: ProjectConfig | None = None) -> Path:
     paths = ensure_project_dirs(root)
-    conn = _connect_index(paths.index)
-    try:
+    with _index_transaction(paths.index) as conn:
         current_version = conn.execute("PRAGMA user_version").fetchone()[0]
         if int(current_version) < PROJECT_INDEX_USER_VERSION:
             _create_index_schema(conn)
@@ -2506,9 +3328,6 @@ def ensure_project_index(root: Path, config: ProjectConfig | None = None) -> Pat
                 )
             else:
                 conn.execute("DELETE FROM sources")
-        conn.commit()
-    finally:
-        conn.close()
     return paths.index
 
 
@@ -2694,8 +3513,7 @@ def _index_run(
     paths = project_paths(project_root)
     ensure_project_index(project_root, config)
     summary = _dict_value(run_payload.get("summary"))
-    conn = _connect_index(paths.index)
-    try:
+    with _index_transaction(paths.index) as conn:
         conn.execute(
             """
             INSERT OR REPLACE INTO runs
@@ -2804,17 +3622,13 @@ def _index_run(
                     health.get("last_error"),
                 ),
             )
-        conn.commit()
-    finally:
-        conn.close()
 
 
 def _index_diff(project_root: Path, payload: dict[str, Any]) -> None:
     paths = project_paths(project_root)
     summary = _dict_value(payload.get("summary"))
     diff_id = _stable_id("diff", str(payload["from_run_id"]), str(payload["to_run_id"]))
-    conn = _connect_index(paths.index)
-    try:
+    with _index_transaction(paths.index) as conn:
         conn.execute(
             """
             INSERT OR REPLACE INTO diffs
@@ -2844,15 +3658,11 @@ def _index_diff(project_root: Path, payload: dict[str, Any]) -> None:
                 payload["to_run_id"],
             ),
         )
-        conn.commit()
-    finally:
-        conn.close()
 
 
 def _index_export(project_root: Path, payload: dict[str, Any]) -> None:
     paths = project_paths(project_root)
-    conn = _connect_index(paths.index)
-    try:
+    with _index_transaction(paths.index) as conn:
         conn.execute(
             """
             INSERT INTO exports (run_id, target, output_dir, generated_at, artifact_json)
@@ -2866,16 +3676,12 @@ def _index_export(project_root: Path, payload: dict[str, Any]) -> None:
                 json.dumps(payload.get("artifacts", {}), ensure_ascii=False, sort_keys=True),
             ),
         )
-        conn.commit()
-    finally:
-        conn.close()
 
 
 def _index_review(project_root: Path, payload: dict[str, Any]) -> None:
     paths = project_paths(project_root)
     summary = _dict_value(payload.get("summary"))
-    conn = _connect_index(paths.index)
-    try:
+    with _index_transaction(paths.index) as conn:
         conn.execute(
             """
             INSERT OR REPLACE INTO reviews
@@ -2890,15 +3696,11 @@ def _index_review(project_root: Path, payload: dict[str, Any]) -> None:
                 json.dumps(payload, ensure_ascii=False, sort_keys=True),
             ),
         )
-        conn.commit()
-    finally:
-        conn.close()
 
 
 def _index_release(project_root: Path, payload: dict[str, Any]) -> None:
     paths = project_paths(project_root)
-    conn = _connect_index(paths.index)
-    try:
+    with _index_transaction(paths.index) as conn:
         conn.execute(
             """
             INSERT OR REPLACE INTO releases
@@ -2914,9 +3716,6 @@ def _index_release(project_root: Path, payload: dict[str, Any]) -> None:
                 json.dumps(payload, ensure_ascii=False, sort_keys=True),
             ),
         )
-        conn.commit()
-    finally:
-        conn.close()
 
 
 def _coerce_sources(value: Any) -> list[dict[str, Any]]:
@@ -2951,14 +3750,41 @@ def _coerce_sources(value: Any) -> list[dict[str, Any]]:
     return output
 
 
-def _selected_sources(config: ProjectConfig, source_name: str | None) -> list[ProjectSource]:
-    if not source_name:
+def _selected_sources(config: ProjectConfig, names: list[str] | None) -> list[ProjectSource]:
+    """Return all sources for ``None``, else the named ones in config order."""
+    if names is None:
         return list(config.sources)
-    normalized = _slug(source_name)
-    for source in config.sources:
-        if source.name == normalized:
-            return [source]
-    raise ProjectError(f"Unknown source: {source_name}")
+    by_name = {source.name: source for source in config.sources}
+    wanted = {_slug(name) for name in names}
+    unknown = sorted(name for name in names if _slug(name) not in by_name)
+    if unknown:
+        raise ProjectError(f"Unknown source: {', '.join(unknown)}")
+    return [source for source in config.sources if source.name in wanted]
+
+
+def _carried_source_records(
+    project_root: Path,
+    config: ProjectConfig,
+    selected: list[ProjectSource],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Records and health for configured sources that are not refetched this run."""
+    selected_names = {source.name for source in selected}
+    carried = [source for source in config.sources if source.name not in selected_names]
+    if not carried:
+        return [], []
+    lock = _read_context_lock(project_paths(project_root).context_lock)
+    locked_run_id = lock.get("run_id") if lock else None
+    if not locked_run_id:
+        raise ProjectError("No locked run to carry sources from. Run `docpull sync` first.")
+    previous = _read_run_records_for_lock(project_root, str(locked_run_id))
+    carried_names = {source.name for source in carried}
+    records = [record for record in previous if _record_source_name(record) in carried_names]
+    counts = _record_counts_by_source(records)
+    health = [
+        _source_health(source, status="carried", document_count=counts.get(source.name, 0))
+        for source in carried
+    ]
+    return records, health
 
 
 def _auth_ref_from_cli(
@@ -3026,10 +3852,90 @@ def _resolve_source_auth(source: ProjectSource) -> AuthConfig:
         raise ProjectError(f"Invalid resolved source auth for {source.name}: {err}") from err
 
 
-def _resolve_source_input(value: str, *, source_type: str = "auto") -> dict[str, Any]:
+_DOMAIN = re.compile(r"(?i)^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(?::\d{1,5})?(?:/\S*)?$")
+_BARE_DOI = re.compile(r"^10\.\d{4,9}/\S+$")
+_OPENAPI_FILE = re.compile(r"(?i)(?:^|[-_.])(?:openapi|swagger)(?:[-_.][\w.-]*)?\.(?:json|ya?ml)$")
+_FEED_FILES = {"feed", "rss", "atom", "feed.xml", "rss.xml", "atom.xml", "index.xml", "feed.json"}
+
+
+def normalize_source_input(value: str) -> tuple[str, str | None]:
+    """Rewrite a loose ``docpull add`` input into the form its source type expects.
+
+    Returns the rewritten value and the rule that fired (``None`` when unchanged):
+    package registry URLs become ``npm:``/``pypi:``, DOI and arXiv URLs become
+    ``doi:``/``arxiv:``, bare DOIs gain ``doi:``, and bare domains (``stripe.com/docs``)
+    gain ``https://``. GitHub owners cannot contain dots, so ``a.b/c`` is a domain.
+    """
     text = value.strip()
+    parsed = urlparse(text)
+    host = (parsed.hostname or "").lower().removeprefix("www.")
+    parts = [part for part in parsed.path.split("/") if part]
+    if parsed.scheme == "https" and host:
+        if host == "npmjs.com" and len(parts) >= 2 and parts[0] == "package":
+            name = "/".join(parts[1:3]) if parts[1].startswith("@") else parts[1]
+            return f"npm:{name}", "npm_url"
+        if host == "pypi.org" and len(parts) >= 2 and parts[0] == "project":
+            return f"pypi:{parts[1]}", "pypi_url"
+        if host in {"doi.org", "dx.doi.org"} and parts and _BARE_DOI.match("/".join(parts)):
+            return f"doi:{'/'.join(parts)}", "doi_url"
+        if host == "arxiv.org" and len(parts) >= 2 and parts[0] in {"abs", "pdf"}:
+            return f"arxiv:{parts[1].removesuffix('.pdf')}", "arxiv_url"
+        return text, None
+    if parsed.scheme or text.startswith(("/", "./", "../", "~")):
+        return text, None
+    if _BARE_DOI.match(text):
+        return f"doi:{text}", "bare_doi"
+    first = text.split("/", 1)[0]
+    if (
+        "." in first
+        and _DOMAIN.match(text)
+        and Path(text).suffix.lower()
+        not in {".csv", ".tsv", ".db", ".sqlite", ".sqlite3", ".parquet", ".vtt", ".srt", ".json"}
+    ):
+        return f"https://{text}", "bare_domain"
+    return text, None
+
+
+def _detect_url_type(text: str) -> str | None:
+    """Crawl and typed source types recognisable from an https URL path alone."""
+    parsed = urlparse(text)
+    if parsed.scheme != "https" or not parsed.netloc:
+        return None
+    last = parsed.path.rstrip("/").rsplit("/", 1)[-1].lower()
+    if last.endswith(".pdf"):
+        return "pdf"
+    if _OPENAPI_FILE.search(last):
+        return "openapi"
+    if last in _FEED_FILES or last.endswith((".rss", ".atom")):
+        return "feed"
+    return None
+
+
+def _resolve_source_input(value: str, *, source_type: str = "auto") -> dict[str, Any]:
     requested_type = _source_type(source_type)
+    text, rule = normalize_source_input(value) if requested_type == "auto" else (value.strip(), None)
     inferred_type = _infer_typed_source_type(text)
+    if inferred_type is None and requested_type == "auto":
+        inferred_type = _detect_url_type(text)
+        if inferred_type == "pdf":
+            # pdf is a crawl type: keep the URL path, mark it for single-URL fetch.
+            spec = _resolve_source_input(text, source_type="pdf")
+            return {**spec, "detected": {"type": "pdf", "rule": rule or "url_suffix"}}
+    if requested_type in TYPED_PROJECT_SOURCE_TYPES or (
+        requested_type == "auto" and inferred_type is not None
+    ):
+        resolved_type = requested_type if requested_type != "auto" else inferred_type
+        return {
+            "alias": None,
+            "title": None,
+            "name": _source_name_from_url(text),
+            "url": text,
+            "type": resolved_type,
+            "discover": False,
+            "detected": {"type": resolved_type, "rule": rule or "pattern"}
+            if requested_type == "auto"
+            else None,
+        }
     if requested_type in TYPED_PROJECT_SOURCE_TYPES or (
         requested_type == "auto" and inferred_type is not None
     ):
@@ -3056,7 +3962,10 @@ def _resolve_source_input(value: str, *, source_type: str = "auto") -> dict[str,
         }
     alias = get_context_alias(_slug(text))
     if not alias:
-        raise ProjectError(f"Unknown context alias: {value}. Run `docpull sources list`.")
+        raise ProjectError(
+            f"Unknown context alias: {value}. Use an https URL, owner/repo, npm:NAME, pypi:NAME, "
+            "doi:ID, arxiv:ID, rfc:NUMBER, a local file, or a bundled alias (`docpull sources list`)."
+        )
     return {
         "alias": alias.name,
         "title": alias.title,
@@ -3170,7 +4079,21 @@ def _context_dependency_payload(source: ProjectSource) -> dict[str, Any]:
     return payload
 
 
-_SOURCE_FETCH_OPTION_FIELDS = ("single", "max_pages", "remote_documents", "remote_document_backend")
+_SOURCE_FETCH_OPTION_FIELDS = (
+    "single",
+    "max_pages",
+    "remote_documents",
+    "remote_document_backend",
+    "render",
+    "languages",
+    "version_pattern",
+    "version_inference",
+)
+
+
+def _fetch_option_default(field: str, value: Any) -> bool:
+    """True for a non-None default that must stay out of locks and docpull.yaml."""
+    return field == "version_inference" and value == "auto"
 
 
 def _source_fetch_options(source: ProjectSource) -> dict[str, Any]:
@@ -3178,7 +4101,8 @@ def _source_fetch_options(source: ProjectSource) -> dict[str, Any]:
     return {
         field: getattr(source, field)
         for field in _SOURCE_FETCH_OPTION_FIELDS
-        if getattr(source, field) is not None
+        if getattr(source, field) not in (None, [])
+        and not _fetch_option_default(field, getattr(source, field))
     }
 
 
@@ -3212,7 +4136,14 @@ def _write_context_lock(
     run_id: str | None,
     records: list[dict[str, Any]] | None = None,
     export: dict[str, Any] | None = None,
+    vectors_status: dict[str, Any] | None = None,
+    embedding_model: str | None = None,
 ) -> dict[str, Any]:
+    """Write the context lock.
+
+    Passing ``vectors_status`` (a dict to fill) opts this write into building the
+    embedding sidecar; the lock gains ``vectors`` only when one was built.
+    """
     from . import __version__
 
     paths = ensure_project_dirs(project_root)
@@ -3262,6 +4193,23 @@ def _write_context_lock(
                     payload["artifact"] = create_run_artifact(run_dir, paths.state / "artifacts")
                 except (FrozenArtifactError, OSError) as err:
                     raise ProjectError(str(err)) from err
+    if payload.get("artifact") and vectors_status is not None:
+        from .context_query import build_vector_sidecar
+
+        built = build_vector_sidecar(paths.state, payload, embedding_model)
+        vectors_status.update(built)
+        if built.get("status") == "built":
+            payload["vectors"] = built["lock"]
+        else:
+            logger.warning("%s", built.get("warning"))
+    elif (
+        previous
+        and previous.get("vectors")
+        and previous.get("run_id") == run_id
+        and previous.get("artifact") == payload.get("artifact")
+    ):
+        # Rewrites of the same pinned run (exports) keep its sidecar pin.
+        payload["vectors"] = previous["vectors"]
     payload["lock_hash"] = _context_lock_hash(payload)
     _write_json(paths.context_lock, payload)
     if payload.get("artifact"):
@@ -3383,6 +4331,15 @@ def _normalize_project_record(record: dict[str, Any], source: ProjectSource) -> 
     metadata = dict(_dict_value(normalized.get("metadata")))
     metadata["docpull_project_source"] = source.name
     metadata["docpull_source_type"] = source.type
+    if source.version_inference == "off" and metadata.get("version_source") in ("url", "meta"):
+        metadata.pop("version", None)
+        metadata.pop("version_source", None)
+        metadata.pop("version_rule", None)
+    if source.version_pattern and metadata.get("version_source") != "declared":
+        match = re.search(source.version_pattern, urlparse(str(normalized.get("url") or "")).path)
+        if match and match.group(1):
+            metadata["version"], metadata["version_source"] = match.group(1), "pattern"
+            metadata.pop("version_rule", None)
     normalized["metadata"] = metadata
     normalized["title"] = _clean_title(str(normalized.get("title") or normalized.get("url") or ""))
     normalized["canonical_url"] = _canonical_url(
@@ -3440,12 +4397,17 @@ def _record_dedupe_keys(record: dict[str, Any]) -> list[str]:
     source_name = _record_source_name(record)
     title = _clean_title(str(record.get("title") or ""))
     keys: list[str] = []
+    raw_url = str(record.get("url") or "")
+    # Typed packs address several records inside one page with fragments
+    # (``...#version-2``, ``...#get-/users``); those stay distinct records, and
+    # true duplicates still meet on the content hash key below.
+    fragment = urlparse(raw_url).fragment
     canonical = _canonical_url(str(record.get("canonical_url") or ""))
-    if canonical:
+    if canonical and not fragment:
         keys.append(f"canonical:{canonical}")
-    url = _canonical_url(str(record.get("url") or ""))
+    url = _canonical_url(raw_url)
     if url:
-        keys.append(f"url:{url}")
+        keys.append(f"url:{url}#{fragment}" if fragment else f"url:{url}")
     content_hash = str(record.get("content_hash") or "")
     if content_hash:
         keys.append(f"hash:{content_hash}")
@@ -3710,7 +4672,24 @@ def _source_health(
     skipped_count: int = 0,
     robots_blocked_count: int = 0,
     last_error: str | None = None,
+    js_required_count: int = 0,
+    language_filtered_count: int = 0,
+    signals: dict[str, Any] | None = None,
+    soft_404_count: int = 0,
 ) -> dict[str, Any]:
+    extra: dict[str, Any] = {}
+    signals = signals or {}
+    # Site discovery facts for ``docpull readiness``; unknown values stay out.
+    for key in ("sitemap_found", "llms_txt", "ai_catalog"):
+        if isinstance(signals.get(key), bool):
+            extra[key] = signals[key]
+    if soft_404_count or signals.get("soft_404_checked") is True:
+        extra["soft_404_count"] = soft_404_count
+    if js_required_count:
+        # Pages that need a browser: set ``render: fallback`` on the source to render them.
+        extra["js_required_count"] = js_required_count
+    if language_filtered_count:
+        extra["language_filtered_count"] = language_filtered_count
     return {
         "source_name": source.name,
         "url": source.url,
@@ -3726,7 +4705,34 @@ def _source_health(
         "skipped_count": skipped_count,
         "robots_blocked_count": robots_blocked_count,
         "last_error": last_error,
+        **extra,
     }
+
+
+def _filter_languages(
+    source: ProjectSource, records: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    if not source.languages:
+        return records, []
+    from .metadata_extractor import language_matches
+
+    kept: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    for record in records:
+        metadata = record.get("metadata")
+        language = metadata.get("language") if isinstance(metadata, dict) else None
+        if language_matches(language if isinstance(language, str) else None, source.languages):
+            kept.append(record)
+        else:
+            skipped.append(
+                {
+                    "source_name": source.name,
+                    "url": str(record.get("url") or ""),
+                    "reason": f"language_filtered:{language}",
+                    "type": "language_filtered",
+                }
+            )
+    return kept, skipped
 
 
 def _sources_markdown(source_entries: list[dict[str, Any]]) -> str:
@@ -3849,29 +4855,45 @@ def _semantic_diff(
     config: ProjectConfig,
     mode: SemanticMode,
     client: SemanticClient | None,
+    likely_api: list[dict[str, Any]] | None = None,
+    pricing: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     effective_mode = mode if mode != "auto" else config.refresh.semantic_diff
     model = os.environ.get(SEMANTIC_MODEL_ENV)
+    local = _local_semantic_summary(diff_payload, likely_api or [], pricing or [])
     if effective_mode == "off":
         return _semantic_skipped("semantic diff disabled", model=model)
+    if effective_mode == "local":
+        return {
+            "schema_version": PROJECT_SCHEMA_VERSION,
+            "skipped": False,
+            "skip_reason": None,
+            "model": None,
+            "tier": "local",
+            "summary": local,
+        }
     if mode == "auto" and effective_mode == "auto":
         enabled = os.environ.get(SEMANTIC_ENABLE_ENV) == "1"
         if not (enabled and model and os.environ.get(ANTHROPIC_API_KEY_ENV)):
-            return _semantic_skipped(
-                "semantic diff auto skipped; set BYOK semantic model to enable",
-                model=model,
-            )
+            # The model tier stays opt-in; the offline summary rides along.
+            return {
+                **_semantic_skipped(
+                    "semantic diff auto skipped; set BYOK semantic model to enable",
+                    model=model,
+                ),
+                "local_summary": local,
+            }
     resolved_client = client
-    resolved_model = model or "claude-opus-4-7"
+    resolved_model = model or DEFAULT_ANTHROPIC_MODEL
     if resolved_client is None:
         api_key = os.environ.get(ANTHROPIC_API_KEY_ENV)
         if not api_key:
             return _semantic_skipped(f"{ANTHROPIC_API_KEY_ENV} not set", model=resolved_model)
-        resolved_client = _AnthropicSemanticClient(api_key=api_key, model=resolved_model)
+        resolved_client = _AnthropicMessagesClient(api_key=api_key, model=resolved_model, max_tokens=700)
     prompt = _semantic_prompt(diff_payload)
     try:
         text = resolved_client(prompt)
-    except _SemanticTransportError as err:
+    except _JudgeTransportError as err:
         return _semantic_skipped(f"semantic transport error: {err}", model=resolved_model)
     parsed = _parse_json_object(text)
     if parsed is None:
@@ -3883,6 +4905,50 @@ def _semantic_diff(
         "model": resolved_model,
         "summary": parsed,
     }
+
+
+_LOCAL_CATEGORY_LABELS = {
+    "breaking_change_candidate": "possible breaking change",
+    "deprecation_candidate": "deprecation",
+    "new_feature_candidate": "new feature",
+    "removed_section": "removed page",
+    "auth_security_change": "auth or security change",
+    "pricing_or_limit_change": "pricing or limit change",
+}
+
+
+def _local_semantic_summary(
+    diff_payload: dict[str, Any],
+    likely_api: list[dict[str, Any]],
+    pricing: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Offline summary in the same shape as the model tier: summary, changes, risks."""
+    semantic = diff_payload.get("semantic_diff")
+    categories = semantic.get("categories") if isinstance(semantic, dict) else None
+    categories = categories if isinstance(categories, dict) else {}
+    changes: list[str] = []
+    for key, label in _LOCAL_CATEGORY_LABELS.items():
+        for item in categories.get(key) or []:
+            if isinstance(item, dict) and item.get("url"):
+                changes.append(f"{label}: {item['url']}")
+    for item in likely_api:
+        url = item.get("url")
+        if url and not any(str(url) in change for change in changes):
+            changes.append(f"API behavior: {url}")
+    risks = [
+        line
+        for line in changes
+        if line.startswith(("possible breaking change", "auth or security", "removed page", "pricing"))
+    ]
+    added = len(diff_payload.get("added_urls") or [])
+    removed = len(diff_payload.get("removed_urls") or [])
+    changed = len(diff_payload.get("changed_urls") or [])
+    summary = f"{changed} changed, {added} added, {removed} removed pages"
+    if risks:
+        summary += f"; {len(risks)} need review"
+    if pricing:
+        summary += f"; {len(pricing)} pricing signals"
+    return {"summary": summary, "likely_behavior_changes": changes[:50], "risks": risks[:50]}
 
 
 def _semantic_skipped(reason: str, *, model: str | None) -> dict[str, Any]:
@@ -3925,51 +4991,6 @@ def _semantic_prompt(diff_payload: dict[str, Any]) -> str:
     )
 
 
-class _SemanticTransportError(RuntimeError):
-    """Raised for semantic model transport failures."""
-
-
-class _AnthropicSemanticClient:
-    def __init__(self, *, api_key: str, model: str) -> None:
-        self._api_key = api_key
-        self._model = model
-
-    def __call__(self, prompt: str) -> str:
-        body = json.dumps(
-            {
-                "model": self._model,
-                "max_tokens": 700,
-                "temperature": 0,
-                "messages": [{"role": "user", "content": prompt}],
-            }
-        ).encode()
-        request = urllib.request.Request(
-            ANTHROPIC_MESSAGES_URL,
-            data=body,
-            headers={
-                "content-type": "application/json",
-                "x-api-key": self._api_key,
-                "anthropic-version": ANTHROPIC_API_VERSION,
-            },
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=SEMANTIC_REQUEST_TIMEOUT_S) as response:  # nosec B310
-                payload = json.loads(response.read())
-        except urllib.error.HTTPError as exc:
-            raise _SemanticTransportError(f"HTTP {exc.code}") from exc
-        except urllib.error.URLError as exc:
-            raise _SemanticTransportError(str(exc.reason)) from exc
-        except json.JSONDecodeError as exc:
-            raise _SemanticTransportError("response was not JSON") from exc
-        content = payload.get("content")
-        if isinstance(content, list) and content and isinstance(content[0], dict):
-            text = content[0].get("text")
-            if isinstance(text, str):
-                return text
-        raise _SemanticTransportError("response missing content[0].text")
-
-
 def _parse_json_object(text: str) -> dict[str, Any] | None:
     start = text.find("{")
     end = text.rfind("}")
@@ -3995,6 +5016,9 @@ def _project_diff_markdown(payload: dict[str, Any]) -> str:
         lines.extend(["", "## Semantic Summary", ""])
         if semantic.get("skipped"):
             lines.append(f"Skipped: {semantic.get('skip_reason')}")
+            if isinstance(semantic.get("local_summary"), dict):
+                lines.extend(["", "Local summary:", ""])
+                lines.append(json.dumps(semantic["local_summary"], indent=2, ensure_ascii=False))
         else:
             lines.append(json.dumps(semantic.get("summary"), indent=2, ensure_ascii=False))
     return "\n".join(lines).rstrip() + "\n"
@@ -4286,6 +5310,17 @@ _read_json = partial(read_json, error=ProjectError, required=False)
 _SQLITE_TIMEOUT_SECONDS = 30.0
 
 
+@contextlib.contextmanager
+def _index_transaction(path: Path) -> Iterator[sqlite3.Connection]:
+    """Yield an index connection, committing on success and always closing it."""
+    conn = _connect_index(path)
+    try:
+        yield conn
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def _connect_index(path: Path) -> sqlite3.Connection:
     """Open the project index with WAL and a busy timeout so concurrent agents wait, not fail."""
     conn = sqlite3.connect(path, timeout=_SQLITE_TIMEOUT_SECONDS)
@@ -4408,7 +5443,7 @@ def _source_type(value: str) -> SourceType:
 
 
 def _semantic_mode(value: str) -> SemanticMode:
-    if value not in {"auto", "off", "on"}:
+    if value not in {"auto", "off", "on", "local"}:
         raise ProjectError(f"Unsupported semantic mode: {value}")
     return value  # type: ignore[return-value]
 
@@ -4423,11 +5458,6 @@ def _skip_reason_value(value: Any) -> str:
     if hasattr(value, "value"):
         return str(value.value)
     return str(value or "")
-
-
-def _stable_id(prefix: str, *parts: str) -> str:
-    digest = hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()
-    return f"{prefix}_{digest[:24]}"
 
 
 def _sha256(value: str) -> str:

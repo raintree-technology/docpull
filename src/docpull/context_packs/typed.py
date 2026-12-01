@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlparse
 
+from .._jsonutil import decode_body as _decode_response
 from .._jsonutil import slugify
 from ..accounting import RunAccounting, default_route_steps, write_run_accounting
 from ..conversion.chunking import TokenCounter, chunk_markdown
@@ -531,19 +532,6 @@ def _validate_source_contract(url: str, source_contract: OfficialSourceContract 
             f"Source contract {source_contract!r} does not allow fetching {url}; "
             f"allowed hosts: {', '.join(sorted(allowed_hosts))}"
         )
-
-
-def _decode_response(body: bytes, content_type: str) -> str:
-    encoding = "utf-8"
-    for part in content_type.split(";"):
-        stripped = part.strip()
-        if stripped.lower().startswith("charset="):
-            encoding = stripped.split("=", 1)[1].strip().strip("\"'") or encoding
-            break
-    try:
-        return body.decode(encoding)
-    except (LookupError, UnicodeDecodeError):
-        return body.decode("utf-8", errors="replace")
 
 
 _slugify = partial(slugify, fallback="item")

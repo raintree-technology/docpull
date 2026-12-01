@@ -1,7 +1,7 @@
 {
   "name": "docpull",
-  "version": "6.10.0",
-  "description": "Pull public web sources into Claude Code. Indexes static and server-rendered sites as local Markdown with conditional-GET caching, then exposes them as MCP tools. Local, browser-free, no API keys.",
+  "version": "6.11.0",
+  "description": "Web context for Claude Code: fetch any public web source (sites, pricing and product pages, changelogs, packages, repos, papers), lock it, and query cited passages through MCP. Local, browser-free, no API keys.",
   "author": {
     "name": "Raintree Technology",
     "email": "support@raintree.technology",
@@ -13,8 +13,10 @@
   "keywords": [
     "web",
     "web-extraction",
+    "web-context",
+    "agent-context",
+    "citations",
     "documentation",
-    "docs",
     "fetch",
     "markdown",
     "rag",

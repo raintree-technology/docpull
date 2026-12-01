@@ -22,6 +22,7 @@ from ...conversion.special_cases import (
     looks_like_spa,
     looks_like_spa_output,
 )
+from ...metadata_extractor import extract_language_metadata
 from ...models.events import EventType, FetchEvent, SkipReason
 from ...security.optout import (
     USER_AGENT_TOKEN,
@@ -29,6 +30,7 @@ from ...security.optout import (
     evaluate_optout,
     parse_robots_meta,
 )
+from ...url_versions import infer_version_detail
 from ..base import EventEmitter, PageContext
 
 if TYPE_CHECKING:
@@ -150,6 +152,18 @@ def _heading_summary(markdown: str) -> tuple[list[str], int]:
     return outline, heading_count
 
 
+def _apply_version_metadata(ctx: PageContext) -> None:
+    """Record the page version for ``query --version``; never part of frontmatter."""
+    if ctx.metadata.get("version"):
+        ctx.metadata.setdefault("version_source", "declared")
+        return
+    detail = infer_version_detail(ctx.url, ctx.html)
+    if detail is not None:
+        ctx.metadata.update(
+            version=detail["version"], version_source=detail["source"], version_rule=detail["rule"]
+        )
+
+
 def _whitelist_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
     """Return only the metadata keys we want to surface in frontmatter."""
     return {key: metadata[key] for key in _FRONTMATTER_METADATA_KEYS if metadata.get(key)}
@@ -213,8 +227,6 @@ class ConvertStep:
         self._enable_special_cases = enable_special_cases
         self._special_cases = special_cases if special_cases is not None else list(DEFAULT_CHAIN)
         self._strict_js_required = strict_js_required
-        self._use_trafilatura = use_trafilatura
-        self._use_ensemble = use_ensemble
         self._clean_inline_xbrl = clean_inline_xbrl
         self._remote_documents = remote_documents
         self._remote_document_backend = remote_document_backend
@@ -294,6 +306,9 @@ class ConvertStep:
             if remote_markdown is None:
                 ctx.source_type = detect_source_type(ctx.html, ctx.url)
                 ctx.extraction_info["detected_source_type"] = ctx.source_type
+                for key, value in extract_language_metadata(ctx.html).items():
+                    ctx.metadata.setdefault(key, value)
+                _apply_version_metadata(ctx)
 
                 special_markdown = self._try_special_cases(ctx)
                 if special_markdown is not None:

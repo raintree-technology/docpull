@@ -4,18 +4,19 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+  pull-requests: write
+
 jobs:
   context:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      # Project mode: validates docpull.yaml, .docpull/context.lock.json, the
+      # latest run, and any saved citations under ci.citations. Posts one sticky
+      # PR comment ("3 cited claims changed upstream") and fails on a hard gate.
+      - uses: raintree-technology/docpull@v6.11.0
         with:
-          python-version: "3.11"
-
-      - run: pip install docpull
-
-      # Project mode: validates docpull.yaml, .docpull/context.lock.json,
-      # and the latest run under .docpull/runs/<run_id>/.
-      - run: docpull ci --prepare
+          args: --prepare

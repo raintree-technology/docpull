@@ -229,3 +229,14 @@ def test_access_wall_detection_is_typed_and_avoids_large_page_false_positives() 
     assert detect_access_wall("Sign in to continue") == "auth_wall"
     assert detect_access_wall("Subscribe to continue reading") == "paywall"
     assert detect_access_wall("Sign in is documented here. " + "x" * 50_000) is None
+
+
+@pytest.mark.asyncio
+async def test_convert_records_declared_language():
+    html = (
+        b'<html lang="fr"><head><link rel="alternate" hreflang="en" href="https://example.com/en"></head>'
+        b"<body><main><h1>Bonjour</h1><p>" + b"Du contenu en francais. " * 30 + b"</p></main></body></html>"
+    )
+    ctx = await ConvertStep(add_frontmatter=False).execute(_page_context("https://example.com/fr", html))
+    assert ctx.metadata["language"] == "fr"
+    assert ctx.metadata["alternate_languages"] == {"en": "https://example.com/en"}

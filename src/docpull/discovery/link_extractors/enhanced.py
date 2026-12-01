@@ -10,12 +10,12 @@ from urllib.parse import urljoin, urlparse
 from bs4 import BeautifulSoup
 
 from ...http.protocols import HttpClient
-from .._fetch import fetch_html_response
+from .static import StaticLinkExtractor
 
 logger = logging.getLogger(__name__)
 
 
-class EnhancedLinkExtractor:
+class EnhancedLinkExtractor(StaticLinkExtractor):
     """
     Enhanced link extraction for semi-dynamic pages.
 
@@ -32,9 +32,6 @@ class EnhancedLinkExtractor:
         extractor = EnhancedLinkExtractor(http_client)
         links = await extractor.extract_links("https://example.com")
     """
-
-    # Patterns to skip when extracting links
-    SKIP_PREFIXES = ("javascript:", "#", "mailto:", "tel:", "data:")
 
     # Data attributes that commonly contain URLs
     DATA_ATTRS = [
@@ -90,35 +87,12 @@ class EnhancedLinkExtractor:
             self._data_attrs.extend(custom_data_attrs)
         self.last_final_url: str | None = None
 
-    async def extract_links(
-        self,
-        url: str,
-        content: bytes | None = None,
-    ) -> list[str]:
-        """
-        Extract links using enhanced patterns.
-
-        Args:
-            url: The page URL
-            content: Optional pre-fetched HTML content
-
-        Returns:
-            List of absolute URLs found on the page
-        """
-        base_url = url
-        self.last_final_url = url
-        if content is None:
-            response = await fetch_html_response(self._client, url)
-            if response is None:
-                return []
-            content = response.content
-            base_url = response.url if isinstance(response.url, str) and response.url else url
-            self.last_final_url = base_url
-
+    def _parse_links(self, html: bytes, base_url: str) -> list[str]:
+        """Collect links from anchors plus the enabled enhanced sources."""
         links: set[str] = set()
 
         try:
-            soup = BeautifulSoup(content, "html.parser")
+            soup = BeautifulSoup(html, "html.parser")
         except Exception as e:
             logger.debug(f"Failed to parse HTML: {e}")
             return []
@@ -261,13 +235,6 @@ class EnhancedLinkExtractor:
                         links.append(resolved)
 
         return links
-
-    def _is_valid_href(self, href: str) -> bool:
-        """Check if href should be processed."""
-        if not href:
-            return False
-
-        return all(not href.startswith(prefix) for prefix in self.SKIP_PREFIXES)
 
     def _resolve_url(self, href: str, base_url: str) -> str | None:
         """Resolve and clean a URL."""

@@ -7,6 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from .._jsonutil import stable_id as _stable_id
 from ..output_contract import content_type_base, default_rights_state
 from ..time_utils import utc_now_iso
 from .run import DOCUMENT_RECORD_SCHEMA_VERSION, RunIdentity
@@ -111,11 +112,6 @@ class DocumentRecord(BaseModel):
             primary_document_url=_metadata_string(doc_metadata, "primary_document_url"),
             retrieved_at=_metadata_string(doc_metadata, "retrieved_at"),
         )
-
-
-def _stable_id(prefix: str, *parts: str) -> str:
-    digest = hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()
-    return f"{prefix}_{digest[:24]}"
 
 
 def _metadata_string(metadata: dict[str, Any], key: str) -> str | None:

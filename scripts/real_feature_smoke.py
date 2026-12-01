@@ -1584,10 +1584,14 @@ class RealFeatureSmoke:
                 base_dir = Path(sys.argv[3])
                 policy_path = sys.argv[4]
                 full = sys.argv[5] == "1"
+                # The main server runs without project write opt-in so the refusal is
+                # pinned; a second server below opts in explicitly for project writes.
+                server_env = os.environ.copy()
+                server_env.pop("DOCPULL_MCP_ALLOW_PROJECT_WRITES", None)
                 server = StdioServerParameters(
                     command=python,
                     args=["-m", "docpull", "mcp"],
-                    env=os.environ.copy(),
+                    env=server_env,
                 )
                 async with stdio_client(server) as (read, write), ClientSession(read, write) as session:
                     await session.initialize()
@@ -1598,9 +1602,9 @@ class RealFeatureSmoke:
 
                     called = set()
 
-                    async def call(name, args, allow_error=None):
+                    async def call(name, args, allow_error=None, client=None):
                         called.add(name)
-                        result = await session.call_tool(name, args)
+                        result = await (client or session).call_tool(name, args)
                         if result.isError and allow_error:
                             text = " ".join(
                                 getattr(item, "text", "") for item in result.content
@@ -1627,6 +1631,47 @@ class RealFeatureSmoke:
                     assert payload["results"], payload
                     assert payload["budget"]["used_tokens"] <= 8000, payload
                     assert all(item["citations"] for item in payload["results"]), payload
+                    impact = await call(
+                        "context_impact",
+                        {"citations": [payload], "project_root": sys.argv[6]},
+                    )
+                    impact_summary = impact.structuredContent["summary"]
+                    assert impact_summary["total"] and not impact_summary["broken"], impact_summary
+
+                    locked_root = sys.argv[6]
+                    status = await call("project_status", {"project_root": locked_root})
+                    assert status.structuredContent["lock"]["lock_status"], status.structuredContent
+                    await call("project_outdated", {"project_root": locked_root})
+                    refused = await call(
+                        "project_sync",
+                        {"project_root": locked_root},
+                        allow_error="--allow-project-writes",
+                    )
+                    assert refused.isError, "project_sync must be refused without the opt-in"
+
+                    writable = StdioServerParameters(
+                        command=python,
+                        args=["-m", "docpull", "mcp", "--allow-project-writes"],
+                        env=server_env,
+                    )
+                    origin_root = str(base_dir / "locked-context-origin")
+                    async with stdio_client(writable) as (write_read, write_write), ClientSession(
+                        write_read, write_write
+                    ) as writer:
+                        await writer.initialize()
+                        await call("project_install", {"project_root": origin_root}, client=writer)
+                        synced = await call(
+                            "project_sync",
+                            {"project_root": origin_root, "run_id": "mcp_sync"},
+                            client=writer,
+                        )
+                        assert synced.structuredContent["status"] == "success", synced.structuredContent
+                        updated = await call(
+                            "project_update",
+                            {"project_root": origin_root, "sources": ["retry-api"], "run_id": "mcp_update"},
+                            client=writer,
+                        )
+                        assert updated.structuredContent["status"] == "success", updated.structuredContent
 
                     source_name = "docpull-smoke-example"
                     await call(

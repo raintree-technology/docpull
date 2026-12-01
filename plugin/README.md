@@ -8,8 +8,9 @@
 
 # DocPull agent plugin
 
-**Active plugin for developers using Codex or Claude Code.** Pull static and
-server-rendered public web sources into an agent's local context with citations.
+**Active plugin for developers using Codex or Claude Code.** Web context for your
+agent: fetch public web sources (docs sites, pricing and product pages, changelogs,
+policies, packages, repos), lock them locally, and answer with citations.
 
 DocPull aligns core workflows across CLI, Python SDK, and MCP, with each surface
 optimized for its user. See the [Surface Contract](../docs/surface-contract.md)
@@ -20,8 +21,8 @@ for the boundary between the plugin's MCP tools and the broader CLI/SDK.
 The plugin wraps the `docpull` CLI. Install the MCP extra first:
 
 ```bash
-pipx install 'docpull[mcp]==6.9.0'
-docpull --version                   # should print 6.10.0 or newer
+pipx install 'docpull[mcp]==6.11.0'
+docpull --version                   # should print 6.11.0 or newer
 docpull mcp --help
 ```
 
@@ -39,6 +40,10 @@ In Codex, install the plugin from the configured marketplace or a local plugin
 source. The plugin starts the `docpull mcp` stdio server and exposes the
 `docpull-research` skill.
 
+To register the server yourself with fewer tools, run `docpull mcp --toolset core`
+(query, impact, read, and fetch tools). Toolsets are `core`, `project`, `packs`,
+and `all` (the default); see the [MCP server](../README.md#mcp-server) section.
+
 ## Try one source
 
 ```text
@@ -52,9 +57,9 @@ Markdown. The first crawl populates the cache; later reads stay local.
 ## What you get
 
 <!-- docpull:mcp-tools:start -->
-- **MCP server** (38 tools):
-  - Read: `fetch_url`, `list_sources`, `list_indexed`, `grep_docs`, `read_doc`, `pack_score`, `pack_diff`, `pack_citations`, `pack_entities`, `pack_search`, `context_query`, `pack_brief`, `graph_status`, `graph_query`, `graph_neighbors`, `validate_policy`, `explain_routes`, `serve_pack_status`
-  - Write: `render_url`, `ensure_docs`, `workflow_run`, `website_pack`, `brand_pack`, `product_pack`, `styleguide_pack`, `image_pack`, `screenshot_pack`, `policy_pack`, `relationship_pack`, `intelligence_bundle`, `refresh_pack`, `audit_pack`, `pack_prepare`, `graph_build`, `graph_refresh`, `export_pack`, `add_source`, `remove_source`
+- **MCP server** (44 tools):
+  - Read: `fetch_url`, `list_sources`, `list_indexed`, `grep_docs`, `read_doc`, `pack_score`, `pack_diff`, `pack_citations`, `pack_entities`, `pack_search`, `context_query`, `context_impact`, `pack_brief`, `graph_status`, `graph_query`, `graph_neighbors`, `validate_policy`, `explain_routes`, `serve_pack_status`, `project_status`, `project_outdated`
+  - Write: `render_url`, `ensure_docs`, `workflow_run`, `website_pack`, `brand_pack`, `product_pack`, `styleguide_pack`, `image_pack`, `screenshot_pack`, `policy_pack`, `relationship_pack`, `intelligence_bundle`, `refresh_pack`, `audit_pack`, `pack_prepare`, `graph_build`, `graph_refresh`, `export_pack`, `add_source`, `remove_source`, `project_install`, `project_sync`, `project_update`
   - All read tools advertise `readOnlyHint` so hosts that auto-approve safe tools won't prompt for them.
 <!-- docpull:mcp-tools:end -->
 - **Claude Code slash commands**:

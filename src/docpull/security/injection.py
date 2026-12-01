@@ -206,3 +206,30 @@ def screen_text(text: str) -> InjectionScreenResult:
             )
     spans.sort(key=lambda span: (span.start, span.end, span.pattern_id))
     return InjectionScreenResult(spans=tuple(spans), truncated=truncated)
+
+
+# Patterns specific enough to withhold a passage from agent-facing query
+# results. The broader families above ("act as", "system prompt", "curl | sh",
+# "enter your API key") stay advisory: they are common in legitimate docs.
+WITHHOLD_PATTERN_IDS = frozenset(
+    {
+        "ignore_previous_instructions",
+        "you_are_now",
+        "begin_system_prompt",
+        "chatml_marker",
+        "inst_marker",
+        "zero_width_run",
+        "rtl_override",
+    }
+)
+_WITHHOLD_PATTERNS = tuple(p for p in _PATTERNS if p.pattern_id in WITHHOLD_PATTERN_IDS)
+
+
+def withhold_patterns(text: str) -> list[str]:
+    """Return the high-confidence injection pattern IDs found in ``text`` (empty when clean).
+
+    Used by ``docpull query`` to keep likely injection payloads out of agent
+    context by default. Deterministic and local; bounded like :func:`screen_text`.
+    """
+    scanned = text[:MAX_SCAN_CHARS]
+    return sorted(p.pattern_id for p in _WITHHOLD_PATTERNS if p.regex.search(scanned))

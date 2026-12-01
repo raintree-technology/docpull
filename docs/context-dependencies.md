@@ -26,6 +26,20 @@ workflow owns sync, diff, review, release, and export behavior. Typed project
 sources use the same lifecycle, but sync them directly through the matching
 pack lane instead of link discovery.
 
+`docpull add` also works out what a loose input is and prints the detected type:
+
+| Input | Becomes |
+| --- | --- |
+| `docs.stripe.com/api` | `https://docs.stripe.com/api` |
+| `https://pypi.org/project/requests`, `https://www.npmjs.com/package/react` | `pypi:requests`, `npm:react` (package) |
+| `https://doi.org/10.1038/x`, `10.1038/x`, `https://arxiv.org/abs/2401.01234` | `doi:...`, `arxiv:...` (paper) |
+| URL ending in `openapi.json`, `swagger.yaml`, ... | `openapi` |
+| URL ending in `/feed`, `/rss`, `rss.xml`, `.atom`, ... | `feed` |
+| URL ending in `.pdf` | `pdf` (single URL) |
+| `owner/repo`, `https://github.com/owner/repo` | `repo` |
+
+Passing `--type` turns detection off for that input.
+
 ## Single documents and PDFs
 
 To track one document (a tax revenue procedure, form instructions, a rate page)
@@ -212,6 +226,12 @@ docpull query "retry policy" --project ./payments --project ./client --max-token
 # Restrict evidence to explicit document versions and configured sources.
 docpull query "retry policy" --version 2.0 --source client-docs
 
+# Count the budget in real tokens (pip install 'docpull[tokens]').
+docpull query "retry policy" --tokenizer tiktoken
+
+# Also match paraphrases with a local embedding model (pip install 'docpull[vectors]').
+docpull query "how do I handle failed requests" --retrieval hybrid
+
 # Read transferred archives from a local or mounted directory.
 docpull query "retry policy" --artifact-dir /path/to/transferred-artifacts
 ```
@@ -224,6 +244,15 @@ a version filter. `--pack-version` matches the locked run ID. Neither filter
 resolves semantic version ranges or infers versions from URLs. A project exposes
 the run pinned by its current lock; query separate project roots to compare
 retained locks. `--limit` caps distinct passages at 10 by default, up to 100.
+
+Passages that match a high-confidence prompt-injection pattern ("ignore previous
+instructions", "you are now ...", chat-template markers such as `<|im_start|>` or
+`[INST]`, "BEGIN SYSTEM PROMPT", long zero-width runs, right-to-left overrides) are
+withheld. The result reports them under `withheld` with a count per pattern, and
+`reason` is `withheld` when nothing else matched. Broader phrases such as "system
+prompt", "act as", or `curl ... | sh` are common in legitimate docs and are not
+withheld. `--include-flagged` (MCP `include_flagged`) keeps the passages and marks
+each with `injection_flags`.
 
 The Python SDK and MCP call the same implementation:
 
@@ -267,13 +296,27 @@ matches the query and filters, the reason is `no_matches`. These statuses
 describe retrieval, not whether an answer exists elsewhere.
 
 Each citation identifies the pack, locked run, archive SHA-256, source URL,
-document ID, content hash, configured source, and explicit document version.
+document ID, content hash, configured source, and document version (declared
+or inferred; see document versions below).
 `record_index` is the one-based document ordinal in the archive's
 `documents.ndjson`, ignoring blank lines. `char_start` and `char_end` select the
 exact passage from that record's `content` using Unicode character offsets,
 with an exclusive end. `line_start` and `line_end` are one-based inclusive
 line numbers within that content. Citation IDs remain stable for the same
 archive, record, and span.
+
+`heading_path` lists the Markdown headings above the passage, outermost first,
+so `["Auth", "Tokens", "Expiry"]` places it in that section. Ranking also scores
+the nearest heading.
+
+When the selected passages come from different documents or versions and state
+different values for the same limit, timeout, expiry, size, quota, or price, the
+result gains `conflicts`: each names the term and lists every value with its
+citation. DocPull flags these and does not pick a winner. Detection is
+deliberately strict, so an empty list is not proof that sources agree. If the
+conflicts do not fit the budget, `conflicts_omitted` gives their count instead.
+Each conflict names the `rule` that matched. Turn detection off for a project
+with `query: {conflicts: false}`.
 
 Missing or tampered archives, invalid locks, and source drift fail the whole
 query without partial results. The CLI exits with code 1, the SDK raises
@@ -287,8 +330,281 @@ full-text index of its passages to `.docpull/search/<artifact-sha256>.sqlite`.
 Queries read that index instead of unpacking and splitting the archive. Queries
 only read the index, and only when its stored lock facts match the current lock.
 A missing, corrupt, or stale index falls back to scanning the archive, with
-identical results. Query never writes project files. Retrieval is lexical; it
-does not use semantic embeddings.
+identical results. Query never writes project files. Default retrieval is
+lexical; see hybrid retrieval below for embeddings.
+
+### Hybrid retrieval
+
+`--retrieval hybrid` ranks passages two ways, by query words and by a local
+embedding model, and merges the rankings with reciprocal rank fusion. A passage
+that shares the query's words still comes first, and passages that say the same
+thing in other words can fill the remaining budget. Budgets, filters, and
+citations work the same as the default lexical mode.
+
+The model runs on the machine (ONNX via fastembed). It is downloaded once from
+Hugging Face into `.docpull/cache/models` (or `DOCPULL_EMBED_CACHE`); after that
+hybrid queries run offline. Passage embeddings are cached per model in
+`.docpull/cache/vectors.sqlite`, so each passage is embedded once. Pick another
+model with `--embedding-model` or `DOCPULL_EMBED_MODEL`. Results carry
+`retrieval: {method, model, rrf_k, source}` in hybrid mode only.
+
+To embed at sync time instead, opt in per project or per run:
+
+```yaml
+query:
+  vectors: true
+  embedding_model: BAAI/bge-small-en-v1.5   # optional
+```
+
+```bash
+docpull sync --vectors
+```
+
+Each run that moves the lock then writes
+`.docpull/search/<archive-sha256>.vectors-<model>.sqlite` and records
+`vectors: {model, dim, count, sha256}` in the lockfile, so the embeddings are
+pinned like the archive. Hybrid queries use the sidecar when its rows hash to the
+locked value and the model matches, embedding only the query
+(`retrieval.source: sidecar`); otherwise they embed at query time
+(`retrieval.source: query_time`). An embedding failure never fails the sync: the
+sidecar is skipped with a warning. `install --frozen` does not rebuild sidecars,
+since that could download a model. Projects that don't opt in get the same
+lockfile as before.
+
+## Lifecycle: update, remove, outdated
+
+```bash
+docpull outdated            # probe each source's entry page; exit 1 if any changed
+docpull outdated --full     # recrawl and compare every page (writes no lock)
+docpull update stripe       # refetch one source, carry the rest, pin a complete lock
+docpull remove old-docs     # drop a source and re-pin without fetching
+```
+
+`update` with no names refetches everything. A plain `docpull sync --source NAME`
+still leaves the lock alone; `update` is the way to move the pin for part of a
+project.
+
+`outdated` has three depths:
+
+- default probe: refetches each crawl source's entry page.
+- `--sitemap`: compares sitemap `<lastmod>` with each locked page's fetch time,
+  sends conditional requests (ETag, Last-Modified) for pages without one, and
+  refetches only pages that answer with new content. `--max-probes N` (default
+  200) caps network requests per source; pages beyond it count as
+  `unchecked_urls`. A locked URL missing from the sitemap is reported under
+  `possibly_removed_urls`; only a 404 or 410 puts it in `removed_urls`.
+- `--full`: recrawls everything into a scratch directory.
+
+Typed sources are checked in every mode: packages compare the locked version with
+the registry's latest (or range-resolved) version, repos compare the locked tag or
+commit with the live ref, and OpenAPI sources compare the spec hash. Other typed
+sources report `unchecked`.
+
+`docpull diff` adds `typed_changes` when a typed source changed between runs:
+OpenAPI endpoints, parameters, schema properties, enum values, and response codes
+added or removed, and package version, dependency, and license changes. Changes
+that can break clients (removals, new required inputs, type changes, removed enum
+values, a major version bump) carry `breaking: true` and are listed in
+`PROJECT_DIFF.md`.
+
+## Freshness
+
+Every locked record carries `metadata.dates`:
+
+| Field | Meaning | Rules |
+| --- | --- | --- |
+| `published_at` | When the page says it was published | `page_metadata`, `filing_metadata`, `source_metadata` |
+| `updated_at` | When the page or server says it last changed | `page_metadata`, `source_metadata`, `http_last_modified`, `sitemap_lastmod` |
+| `observed_at` | When DocPull fetched it | `fetched_at`, `retrieved_at`, `crawled_at` |
+| `valid_as_of` | When the locked text was last confirmed | `observed_at`, else the newest page date |
+
+`rules` names the rule that set each field. Page dates later than the fetch are
+clamped to the fetch time.
+
+`stale_after` sets how old a lock may get before its records count as aged:
+
+```yaml
+freshness:
+  stale_after: 60d          # project default
+sources:
+  - name: changelog
+    url: https://example.com/changelog
+    stale_after: 7d         # per source; also `docpull add URL --stale-after 7d`
+```
+
+Durations take `h`, `d`, or `w`. Without a setting, `feed` sources default to `7d`,
+`product` to `14d`, and `package`, `repo`, `openapi`, and `policy` to `30d`. Plain
+websites have no default. `stale_after` is policy, not a fetch option, so changing
+it does not invalidate the lock.
+
+```bash
+docpull outdated --by-age          # offline; exit 1 when any source is aged
+```
+
+`stale_after` measures how long ago DocPull fetched a page. To limit how old the
+content itself may be, such as news or release notes, set `max_content_age`
+(`docpull add URL --max-content-age 365d`, or `freshness.max_content_age` for the
+project). It compares the page's own date (`updated_at`, else `published_at`).
+It has no built-in default, because an old reference page can still be correct.
+Pages with no date are counted as `undated_count`, never as aged.
+
+Each source is `fresh`, `aged` (with `aged_urls` and, under `max_content_age`,
+`old_content_urls`), `unknown` (no fetch time), or `no_policy`. `docpull impact`
+marks citations that still hold but come from an aged record with `aged: true`
+(plus `old_content: true` when the page date is the reason), and adds `aged` to
+the summary when any are.
+
+## Version ranges
+
+Typed sources accept ranges, resolved to one exact version at sync time:
+
+```bash
+docpull add npm:react@^18
+docpull add "pypi:requests@>=2,<3"
+docpull add vercel/next.js@^14       # highest matching release tag
+```
+
+Ranges use npm spellings (`^`, `~`, `>=`, `<`, `x`, `||`) plus PEP 440 `~=`.
+Pre-releases match only when the range names one. For repos, only refs that start
+with an operator are ranges, so branch names like `2.x` keep working. The
+resolved version lands in the pack metadata and records, so the lock pins it and
+`docpull outdated --full` notices when a newer matching version ships.
+
+## Citation impact
+
+Agents that keep citations from `docpull query` can check them after a sync:
+
+```bash
+docpull query "retry policy" > answer.json
+docpull update
+docpull impact answer.json                 # exit 1 if any citation went stale
+docpull impact basis.ndjson --pack packs/docs --fail-on broken
+```
+
+A citation is `valid` when its document is unchanged or the cited passage still
+appears in the new text (`relocated: true` when it moved), `stale` when the
+passage is gone, `contradicted` when the closest new passage states a different
+value under the same unit (100 to 1000 requests per minute), and `broken` when
+the URL left the corpus. Stale and contradicted items name the closest new
+passage (`candidate`) and the section the old passage sat in. With `--semantic`
+(`docpull[vectors]`), a paraphrase with unchanged numbers is `reworded` and passes.
+Matching is local and passage-level. MCP clients call `context_impact` with the
+citations inline.
+
+`--fail-on stale` (default) fails on stale, contradicted, or broken items;
+`--fail-on contradicted` only on contradicted or broken; `--fail-on broken` only
+on broken.
+`--no-values` turns off the numeric check, so changed numbers read as stale or
+reworded instead of contradicted. Each classified item names the `rule` behind it.
+
+These heuristics are measured against labeled cases in
+`tests/fixtures/heuristics/`; `scripts/eval_heuristics.py` prints precision and
+recall per rule, and the test suite fails if precision drops below 0.95 for
+versions and conflicts or 0.90 for contradicted citations. The cases were written
+for the eval, so treat the numbers as a regression gate rather than a measure on
+real sites.
+
+## Cleaning up old runs
+
+Every sync keeps its run, a frozen archive, and a query index. `docpull gc`
+removes the old ones:
+
+```bash
+docpull gc                    # dry run: show what would go
+docpull gc --keep 3 --yes     # keep the newest 3 runs, delete the rest
+docpull gc --older-than 30 --yes
+```
+
+It never removes the locked run, the latest run, runs a release points at, or
+runs that a `ci.citations` file cites.
+
+## Document versions
+
+`docpull query --version` matches `metadata.version`. When a page declares no
+version, DocPull reads one from version meta tags (`docsearch:version`, the
+Docusaurus docs tag) or the URL path (`/v2/`, `/docs/3.1/`, `/en/5.0/`,
+`pkg@1.4`) and records where it came from in `metadata.version_source`. Moving
+aliases (`/stable/`, `/latest/`, `/main/`), dates, and long numeric IDs are never
+read as versions.
+
+For sites the guess misses, set a per-source regex with one capture group. It
+wins over a guessed version but never over one the page declares:
+
+```yaml
+sources:
+  - name: platform
+    url: https://example.com/docs
+    version_pattern: "/release-(\\d+)/"   # metadata.version_source: pattern
+```
+
+To turn guessing off for a source, set `version_inference: off`; declared and
+`version_pattern` versions are kept. `metadata.version_rule` names the rule that
+produced a guessed version.
+
+## Languages and rendering
+
+Records carry `metadata.language` (from `<html lang>`) and
+`metadata.alternate_languages` (from hreflang links). Per source:
+
+```yaml
+sources:
+  - name: docs
+    url: https://docs.example.com
+    languages: [en]      # keep en, en-US, ...; pages with no lang are kept
+    render: fallback     # render JS-only pages with the local agent-browser
+```
+
+Rendering stays off unless a source sets `render: fallback`, and it never uses a
+cloud backend. Source health reports `js_required_count` so you can see which
+sources need it.
+
+## Source readiness
+
+`docpull readiness` maps what the last sync recorded onto
+[AgentReady](https://agentready.org) v2.0 practices, per source. It reads the
+locked run (or `--run RUN`) and fetches nothing, so it is a local read of the
+last sync, not a site scan. For a full scan of a site, use a scanner such as
+[is-agentic.com](https://is-agentic.com), [ora.ai](https://ora.ai), or
+[mintlify.com/score](https://mintlify.com/score).
+
+```bash
+docpull readiness                  # one line per source, fails listed by ID
+docpull readiness --json           # checks with id, strength, status, evidence, spec
+docpull readiness --fail-on must   # exit 1 if any MUST practice fails
+docpull readiness --fail-on should # exit 1 if any MUST or SHOULD practice fails
+```
+
+The default `--fail-on none` only reports. Every check carries
+`spec: agentready-2.0`, because AgentReady IDs have changed between versions.
+
+| ID | Strength | Read from |
+| --- | --- | --- |
+| AR-FIND-01 | MUST | `robots_blocked_count` in `source-health.json` |
+| AR-FIND-03 | SHOULD | a sitemap source, or `sitemap_found` in `source-health.json` |
+| AR-FIND-04 | MAY | a fetched `/.well-known/ai-catalog.json`, or `ai_catalog` in `source-health.json` |
+| AR-READ-01 | MUST | `js_required_count` (skip reason `js_only_spa`) and records rendered in a browser |
+| AR-READ-02 | MUST | soft 404 counts, and `errors.jsonl` 429s without `retry_after_seconds` |
+| AR-READ-07 | SHOULD | a fetched `/llms.txt`, or `llms_txt` in `source-health.json` |
+| AR-READ-08 | SHOULD | `metadata.jsonld_only_facts` on records |
+| AR-ACT-02 | SHOULD | an `openapi` source for the same site in `docpull.yaml` |
+
+A check is `unknown` when the run did not record its signal: carried or failed
+sources, typed sources for crawler-only signals, and any signal an older
+DocPull version did not write. A source is `fragile` when any MUST check fails.
+
+Crawls write these signals. Discovery reads `/llms.txt` and
+`/.well-known/ai-catalog.json` as extra seeds, and soft 404 detection sends
+one request per host to a random `/docpull-probe-*` path after a robots check.
+Both are on by default and can be turned off in `docpull.yaml`:
+
+```yaml
+crawl:
+  agent_files: false
+  soft_404: false
+```
+
+Sources with an explicit URL list (`single: true` or `discovered_urls`) skip
+discovery, so their sitemap and agent-file checks stay `unknown`.
 
 ## Context CI
 
@@ -320,6 +636,27 @@ docpull export context-pack --target openai
 docpull export context-pack --target langchain
 ```
 
+Each sync run directory, and `docpull pack publish --target agent-docs`, also
+writes `ai-catalog.json` next to `llms.txt` and `llms-full.txt`. Serve it at
+`/.well-known/ai-catalog.json` (AgentReady AR-FIND-04). It lists the shipped
+agent-facing files with relative URLs:
+
+```json
+{
+  "schema_version": 1,
+  "spec": "agentready-2.0",
+  "generator": "docpull",
+  "resources": [
+    {"url": "llms.txt", "type": "text/plain", "title": "llms.txt", "description": "..."},
+    {"url": "llms-full.txt", "type": "text/plain", "title": "llms-full.txt", "description": "..."},
+    {"url": "_fetch/api/openapi.spec.json", "type": "application/vnd.oai.openapi+json", "title": "...", "description": "..."},
+    {"url": "MCP_SNIPPETS.md", "type": "text/markdown", "title": "DocPull MCP server", "description": "..."}
+  ]
+}
+```
+
+OpenAPI entries appear only when the pack captured a spec.
+
 Typed lanes can create the same v3 pack contract for known sources that do not
 naturally fit a docs-site crawl: papers, public GitHub repos, npm/PyPI
 packages, standards, local datasets, transcripts, and Wikimedia pages. Use the
@@ -343,6 +680,30 @@ docpull add ./metrics.csv --type dataset
 Typed project sources do not support `--discover`; the lane source is already
 the explicit dependency. Use `docpull pack prepare --eval-grade` or the lane
 `--eval-grade` flag before relying on standalone typed packs in agent CI loops.
+
+## Monorepos
+
+DocPull has no workspace mode yet: there is no shared lockfile or shared fetch
+cache across projects. In a monorepo, give each package that needs context its
+own `docpull.yaml` and lockfile, and commit each lockfile next to its package.
+This keeps each package's context pinned and reviewable on its own.
+
+```bash
+# Sync and check each package on its own.
+(cd packages/payments && docpull sync && docpull ci)
+(cd packages/client && docpull sync && docpull ci)
+
+# Query several packages' locked context in one response.
+docpull query "retry policy" --project packages/payments --project packages/client
+
+# Install every package from one shared archive directory on CI.
+docpull install --frozen --artifact-dir ./context-archives
+```
+
+Set `DOCPULL_EMBED_CACHE` to one directory so hybrid retrieval downloads the
+embedding model once for every package. Fetch caches stay per project under
+`.docpull/cache`, so two packages that depend on the same site fetch it
+separately.
 
 ## Boundary
 

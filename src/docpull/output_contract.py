@@ -10,7 +10,9 @@ from typing import Any, Literal
 from urllib.parse import urlparse
 
 from ._jsonutil import dict_value as _dict_value
+from ._jsonutil import first_string as _first_string
 from ._jsonutil import list_value as _list_value
+from ._jsonutil import optional_int as _optional_int
 from ._jsonutil import write_json as _write_json
 from .time_utils import utc_now_iso
 
@@ -683,21 +685,6 @@ def _issue(
 def _dict_get(value: Any, key: str) -> Any:
     if isinstance(value, dict):
         return value.get(key)
-    return None
-
-
-def _first_string(*values: Any) -> str | None:
-    for value in values:
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    return None
-
-
-def _optional_int(value: Any) -> int | None:
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value
     return None
 
 

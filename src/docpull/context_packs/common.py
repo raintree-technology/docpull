@@ -1309,3 +1309,8 @@ def quote_markdown(value: str | None) -> str:
     if not value:
         return ""
     return value.replace("|", "\\|").replace("\n", " ").strip()
+
+
+def local_name(tag: str) -> str:
+    """Strip an XML ``{namespace}`` prefix from an element tag."""
+    return tag.rsplit("}", 1)[-1] if "}" in tag else tag

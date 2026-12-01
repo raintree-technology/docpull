@@ -14,7 +14,8 @@ from urllib.parse import urlparse
 
 from ._jsonutil import dict_value as _dict_value
 from ._jsonutil import list_value as _list_value
-from ._jsonutil import read_json
+from ._jsonutil import read_json, read_ndjson, read_pack_records
+from ._jsonutil import truncate as _truncate
 from ._jsonutil import write_json as _write_json
 from .time_utils import utc_now_iso
 
@@ -1299,13 +1300,6 @@ def _clean_text(value: str) -> str:
     return text.strip()
 
 
-def _truncate(value: str, max_chars: int) -> str:
-    text = value.strip()
-    if len(text) <= max_chars:
-        return text
-    return text[: max_chars - 3].rstrip() + "..."
-
-
 def _read_pack_metadata(pack_dir: Path) -> dict[str, Any]:
     candidates = [
         pack_dir / "parallel.pack.json",
@@ -1333,36 +1327,6 @@ def _require_pack(pack_dir: Path) -> None:
 _read_json = partial(read_json, error=EvalGradeError, required=False)
 
 
-def _read_ndjson(path: Path) -> list[dict[str, Any]]:
-    if not path.exists():
-        raise EvalGradeError(f"Missing required file: {path}")
-    records: list[dict[str, Any]] = []
-    for index, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-        if not line.strip():
-            continue
-        try:
-            value = json.loads(line)
-        except json.JSONDecodeError as err:
-            raise EvalGradeError(f"Invalid NDJSON in {path} line {index}: {err}") from err
-        if not isinstance(value, dict):
-            raise EvalGradeError(f"Invalid NDJSON in {path} line {index}: expected object")
-        records.append(value)
-    return records
-
-
-def _read_pack_records(pack_dir: Path) -> list[dict[str, Any]]:
-    ndjson = pack_dir / "documents.ndjson"
-    if ndjson.exists():
-        return _read_ndjson(ndjson)
-    try:
-        from .pack_reader import load_pack
-
-        pack = load_pack(pack_dir)
-    except Exception as err:  # noqa: BLE001
-        raise EvalGradeError(f"Unable to load pack records from {pack_dir}: {err}") from err
-    return [record.model_dump(mode="json", exclude_none=True) for record in pack.documents]
-
-
 def _read_jsonl(path: Path | None) -> list[dict[str, Any]]:
     if path is None:
         return []
@@ -1388,3 +1352,11 @@ def _write_jsonl(path: Path, records: list[dict[str, Any]]) -> None:
         "\n".join(json.dumps(record, ensure_ascii=False) for record in records) + "\n",
         encoding="utf-8",
     )
+
+
+def _read_ndjson(path: Path) -> list[dict[str, Any]]:
+    return read_ndjson(path, error=EvalGradeError)
+
+
+def _read_pack_records(pack_dir: Path) -> list[dict[str, Any]]:
+    return read_pack_records(pack_dir, error=EvalGradeError)

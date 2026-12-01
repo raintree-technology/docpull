@@ -143,10 +143,10 @@ def _handler_for_report(report_path: Path, *, title: str | None) -> type[BaseHTT
     class ReportRequestHandler(BaseHTTPRequestHandler):
         server_version = "DocPullShare/1"
 
-        def do_GET(self) -> None:  # noqa: N802
+        def do_GET(self) -> None:
             self._handle(send_body=True)
 
-        def do_HEAD(self) -> None:  # noqa: N802
+        def do_HEAD(self) -> None:
             self._handle(send_body=False)
 
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002

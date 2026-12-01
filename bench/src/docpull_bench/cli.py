@@ -100,6 +100,13 @@ def _build_parser() -> argparse.ArgumentParser:
     lifecycle.add_argument("--output-dir", type=Path, default=Path("bench/runs/lifecycle"))
     lifecycle.add_argument("--repeat", type=int, default=1)
     lifecycle.add_argument("--json", action="store_true")
+    stale = actions.add_parser(
+        "stale-citations", help="measure how many saved citations go stale unnoticed, with and without a lock"
+    )
+    stale.add_argument("--output-dir", type=Path, default=Path("bench/runs/stale-citations"))
+    stale.add_argument("--seed", type=int, action="append", dest="seeds", help="Repeat for several seeds")
+    stale.add_argument("--no-semantic", action="store_true", help="Skip the docpull[vectors] arm")
+    stale.add_argument("--json", action="store_true")
     context = actions.add_parser("context", help="run the controlled context-dependency product profile")
     context.add_argument("--output-dir", type=Path, default=Path("bench/runs/context"))
     context.add_argument("--repeat", type=int, default=1)
@@ -202,6 +209,28 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _stale_citations(args: argparse.Namespace) -> int:
+    import json as _json
+    import tempfile
+
+    from .stale_citations import run_stale_citation_benchmark, stale_citation_markdown
+
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    reports = []
+    for seed in args.seeds or [7]:
+        with tempfile.TemporaryDirectory(prefix="docpull-stale-citations-") as scratch:
+            reports.append(
+                run_stale_citation_benchmark(Path(scratch), seed=seed, semantic=not args.no_semantic)
+            )
+    markdown = "\n".join(stale_citation_markdown(report) for report in reports)
+    (args.output_dir / "report.json").write_text(
+        _json.dumps(reports, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    (args.output_dir / "REPORT.md").write_text(markdown, encoding="utf-8")
+    print(_json.dumps(reports, indent=2, sort_keys=True) if args.json else markdown)
+    return 0
+
+
 def _add_run_arguments(run: argparse.ArgumentParser) -> None:
     run.add_argument("suite", type=Path)
     run.add_argument("--system", required=True)
@@ -295,6 +324,8 @@ def main(argv: list[str] | None = None) -> int:
             return _run(args)
         if args.action == "lifecycle":
             return _lifecycle(args)
+        if args.action == "stale-citations":
+            return _stale_citations(args)
         if args.action == "context":
             return _context(args)
         if args.action == "compare":

@@ -14,6 +14,7 @@ from typing import Any
 from rich.console import Console
 from rich.markup import escape
 
+from ._jsonutil import stable_id as _stable_id
 from ._jsonutil import write_json as _write_json
 from .pack_reader import LocalPack, PackReadError, load_pack
 from .pack_tools import (
@@ -1084,11 +1085,6 @@ def _artifact_ref(pack_dir: Path, path: Path) -> str:
         return path.resolve().relative_to(pack_dir.resolve()).as_posix()
     except ValueError:
         return str(path)
-
-
-def _stable_id(prefix: str, *parts: str) -> str:
-    digest = hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()
-    return f"{prefix}_{digest[:24]}"
 
 
 def _safe_int(value: Any) -> int:

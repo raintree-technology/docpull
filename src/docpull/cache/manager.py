@@ -142,11 +142,7 @@ class CacheManager:
             logger.warning("Could not load %s (%s); backup to %s failed: %s", path, err, backup, move_err)
 
     def _load_manifest(self) -> dict[str, ManifestEntry]:
-        """Load manifest from disk.
-
-        Returns:
-            Manifest dict mapping URLs to metadata
-        """
+        """Load manifest from disk."""
         if self.manifest_file.exists():
             try:
                 with open(self.manifest_file, encoding="utf-8") as f:
@@ -230,11 +226,7 @@ class CacheManager:
         self._manifest_dirty = False
 
     def _load_state(self) -> CacheState:
-        """Load state from disk.
-
-        Returns:
-            State dict with progress information
-        """
+        """Load state from disk."""
         if self.state_file.exists():
             try:
                 with open(self.state_file, encoding="utf-8") as f:

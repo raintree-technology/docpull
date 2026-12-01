@@ -45,19 +45,7 @@ logger = logging.getLogger(__name__)
 
 
 def _url_to_filename(url: str, base_url: str | None = None) -> str:
-    """
-    Convert URL to a safe flattened filename (e.g. ``api_auth_oauth2.md``).
-
-    Used by the ``full`` naming strategy. For the ``hierarchical`` strategy,
-    see :func:`_url_to_path_parts`.
-
-    Args:
-        url: The URL to convert
-        base_url: Optional base URL to strip from path
-
-    Returns:
-        Safe filename string
-    """
+    """Convert URL to a safe flattened filename (e.g. ``api_auth_oauth2.md``)."""
     parsed = urlparse(url)
     path = parsed.path.strip("/")
 
@@ -228,6 +216,7 @@ class Fetcher:
         self._robots_checker: RobotsChecker | None = None
         self._pipeline: FetchPipeline | None = None
         self._discoverer: CompositeDiscoverer | None = None
+        self._fetch_step: FetchStep | None = None
         self._streaming_dedup: StreamingDeduplicator | None = None
         self._cache_manager: CacheManager | None = None
         self._json_saver: JsonSaveStep | None = None
@@ -267,6 +256,25 @@ class Fetcher:
     def stats(self) -> FetchStats:
         """Get current fetch statistics."""
         return self._stats
+
+    def discovery_signals(self) -> dict[str, bool | None]:
+        """Site discovery facts from the last crawl, for readiness reports.
+
+        ``sitemap_found``, ``llms_txt`` and ``ai_catalog`` are ``None`` when
+        unknown (no crawl ran or the request failed). ``soft_404_checked`` is
+        True when soft-404 detection was active for this fetch.
+        """
+        signals: dict[str, bool | None] = (
+            self._discoverer.signals()
+            if self._discoverer is not None
+            else {"sitemap_found": None, "llms_txt": None, "ai_catalog": None}
+        )
+        # Only a probe that settled what a missing page looks like counts as a check.
+        detector = self._fetch_step.soft_404 if self._fetch_step is not None else None
+        signals["soft_404_checked"] = detector is not None and any(
+            probe.outcome in ("real_404", "soft_404") for probe in detector.probes.values()
+        )
+        return signals
 
     def cancel(self) -> None:
         """
@@ -410,22 +418,23 @@ class Fetcher:
                 )
             )
         else:
-            steps.append(
-                FetchStep(
-                    http_client=self._http_client,
-                    cache_manager=self._cache_manager,
-                    skip_unchanged=self.config.cache.skip_unchanged,
-                    allowed_remote_document_types=allowed_remote_document_types,
-                    capture_raw=self.config.warc_output,
-                    # Other formats rewrite one file per run, so a page skipped
-                    # without a request would vanish from their output.
-                    sitemap_lastmods=(
-                        self._sitemap_lastmods if self.config.output.format == "markdown" else None
-                    ),
-                    max_age_days=self.config.cache.max_age_days,
-                    run_fingerprint=self._run_fingerprint(),
-                )
+            self._fetch_step = FetchStep(
+                http_client=self._http_client,
+                cache_manager=self._cache_manager,
+                skip_unchanged=self.config.cache.skip_unchanged,
+                allowed_remote_document_types=allowed_remote_document_types,
+                capture_raw=self.config.warc_output,
+                # Other formats rewrite one file per run, so a page skipped
+                # without a request would vanish from their output.
+                sitemap_lastmods=(
+                    self._sitemap_lastmods if self.config.output.format == "markdown" else None
+                ),
+                max_age_days=self.config.cache.max_age_days,
+                run_fingerprint=self._run_fingerprint(),
+                detect_soft_404=self.config.crawl.soft_404,
+                robots_checker=self._robots_checker,
             )
+            steps.append(self._fetch_step)
             if render_mode == "fallback":
                 steps.append(
                     RenderStep(
@@ -550,6 +559,7 @@ class Fetcher:
             sitemap_discoverer=sitemap_discoverer,
             link_crawler=link_crawler,
             fallback_threshold=5,
+            agent_files=self.config.crawl.agent_files,
         )
 
         return self

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any, TypedDict
 
 logger = logging.getLogger(__name__)
@@ -31,6 +32,55 @@ class RichMetadata(TypedDict, total=False):
     # SEO/Meta fields
     keywords: list[str] | None
     canonical_url: str | None
+
+
+_HTML_LANG_RE = re.compile(r"<html\b[^>]*?\blang\s*=\s*[\"']?([A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})*)", re.I)
+_LINK_RE = re.compile(r"<link\b[^>]*>", re.I)
+_ATTR_RE = re.compile(r"\b(rel|hreflang|href)\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s>]+))", re.I)
+_LANG_SCAN_BYTES = 65536
+
+
+def normalize_language(value: str) -> str:
+    """BCP 47-ish tag in canonical case: ``en_us`` -> ``en-US``."""
+    parts = value.strip().replace("_", "-").split("-")
+    head = parts[0].lower()
+    rest = [part.upper() if len(part) == 2 else part.lower() for part in parts[1:]]
+    return "-".join([head, *rest])
+
+
+def language_matches(language: str | None, wanted: list[str]) -> bool:
+    """True when ``language`` is unknown or falls under one of ``wanted`` (``en`` covers ``en-US``)."""
+    if not wanted or not language:
+        return True
+    tag = normalize_language(language).lower()
+    return any(tag == w.lower() or tag.startswith(w.lower() + "-") for w in map(normalize_language, wanted))
+
+
+def extract_language_metadata(html: str | bytes) -> dict[str, Any]:
+    """``language`` from ``<html lang>`` and ``alternate_languages`` from hreflang links."""
+    head = html[:_LANG_SCAN_BYTES]
+    text = head.decode("utf-8", "replace") if isinstance(head, bytes) else head
+    result: dict[str, Any] = {}
+    match = _HTML_LANG_RE.search(text)
+    if match:
+        result["language"] = normalize_language(match.group(1))
+    alternates: dict[str, str] = {}
+    for tag in _LINK_RE.findall(text):
+        attrs = {
+            m.group(1).lower(): next(g for g in m.groups()[1:] if g is not None)
+            for m in _ATTR_RE.finditer(tag)
+        }
+        if (
+            "alternate" in attrs.get("rel", "").lower().split()
+            and attrs.get("hreflang")
+            and attrs.get("href")
+        ):
+            lang = attrs["hreflang"].strip()
+            key = "x-default" if lang.lower() == "x-default" else normalize_language(lang)
+            alternates.setdefault(key, attrs["href"].strip())
+    if alternates:
+        result["alternate_languages"] = dict(sorted(alternates.items()))
+    return result
 
 
 class RichMetadataExtractor:
@@ -88,14 +138,7 @@ class RichMetadataExtractor:
         return metadata
 
     def _extract_opengraph(self, og_properties: list[dict[str, Any]]) -> dict[str, Any]:
-        """Extract Open Graph metadata.
-
-        Args:
-            og_properties: Open Graph properties list
-
-        Returns:
-            Dictionary of extracted OG data
-        """
+        """Extract Open Graph metadata."""
         result: dict[str, Any] = {}
 
         og_dict: dict[str, Any] = {}
@@ -151,14 +194,7 @@ class RichMetadataExtractor:
         return result
 
     def _extract_jsonld(self, jsonld_list: list[dict[str, Any]]) -> dict[str, Any]:
-        """Extract JSON-LD metadata.
-
-        Args:
-            jsonld_list: List of JSON-LD objects
-
-        Returns:
-            Dictionary of extracted JSON-LD data
-        """
+        """Extract JSON-LD metadata."""
         result: dict[str, Any] = {}
 
         for item in jsonld_list:
@@ -201,14 +237,7 @@ class RichMetadataExtractor:
         return result
 
     def _extract_microdata(self, microdata_list: list[dict[str, Any]]) -> dict[str, Any]:
-        """Extract microdata metadata.
-
-        Args:
-            microdata_list: List of microdata objects
-
-        Returns:
-            Dictionary of extracted microdata
-        """
+        """Extract microdata metadata."""
         result: dict[str, Any] = {}
 
         for item in microdata_list:
@@ -235,14 +264,7 @@ class RichMetadataExtractor:
         return result
 
     def _safe_string(self, value: Any) -> str:
-        """Safely convert value to string.
-
-        Args:
-            value: Value to convert
-
-        Returns:
-            String value or empty string
-        """
+        """Safely convert value to string."""
         if value is None:
             return ""
         if isinstance(value, str):

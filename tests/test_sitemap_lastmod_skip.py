@@ -29,6 +29,8 @@ class Site:
         self.pages: dict[str, str | None] = {f"/p{i}": "2026-01-01" for i in range(6)}
         self.sitemap_status = 200
         self.requests: list[str] = []
+        # Soft-404 probes (``/docpull-probe-*``), answered 404 like a real site.
+        self.probes: list[str] = []
         self.etag: str | None = None
         self.base = ""
 
@@ -53,6 +55,9 @@ async def site(monkeypatch):
         return web.Response(text=state.sitemap(), content_type="application/xml")
 
     async def page(request: web.Request) -> web.Response:
+        if request.path.startswith("/docpull-probe-"):
+            state.probes.append(request.path)
+            return web.Response(status=404)
         state.requests.append(request.path)
         if state.etag and request.headers.get("If-None-Match") == state.etag:
             return web.Response(status=304, headers={"ETag": state.etag})
@@ -139,11 +144,14 @@ async def test_unchanged_lastmod_sends_no_requests(site, tmp_path):
     cfg = config(site, tmp_path)
     await run(cfg)
     assert len(site.requests) == 6
+    assert len(site.probes) <= 1  # soft-404 probe: at most once per host and run
     site.requests.clear()
+    site.probes.clear()
 
     fetcher, skips = await run(cfg)
 
     assert site.requests == []
+    assert site.probes == []  # nothing fetched, so nothing to compare a probe against
     assert fetcher.stats.pages_fetched == 0
     assert skips == [SkipReason.CACHE_UNCHANGED] * 6
     assert len(corpus_urls(tmp_path)) == 6

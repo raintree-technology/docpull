@@ -659,6 +659,14 @@ def test_diff_status_and_export(
     semantic_diff = json.loads(semantic_diff_path.read_text(encoding="utf-8"))
     assert semantic_diff["summary"]["pricing_or_limit_change"] == 1
     assert diff["semantic"]["skipped"] is True
+    assert "1 changed" in diff["semantic"]["local_summary"]["summary"]
+    assert any("pricing" in line for line in diff["semantic"]["local_summary"]["risks"])
+
+    local = diff_project(root=tmp_path, semantic="local")
+    assert local["semantic"]["skipped"] is False
+    assert local["semantic"]["tier"] == "local"
+    assert local["semantic"]["model"] is None
+    assert local["semantic"]["summary"] == diff["semantic"]["local_summary"]
 
     semantic = diff_project(
         root=tmp_path,

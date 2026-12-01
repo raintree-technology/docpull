@@ -13,6 +13,7 @@ from bs4 import BeautifulSoup, Tag
 from defusedxml import ElementTree
 
 from .common import ContextPackError, write_json
+from .common import local_name as _local_name
 from .typed import (
     PrepareLevel,
     TypedPackItem,
@@ -434,10 +435,6 @@ def _meta_content(html: str, name: str) -> str | None:
         return None
     content = tag.get("content")
     return str(content).strip() if content else None
-
-
-def _local_name(tag: str) -> str:
-    return tag.rsplit("}", 1)[-1] if "}" in tag else tag
 
 
 def _child_text(element: Any, name: str) -> str | None:

@@ -11,6 +11,9 @@ from .pack_tools import build_citation_map, score_pack, score_pack_sources
 from .time_utils import utc_now_iso
 
 PUBLISH_SCHEMA_VERSION = 1
+AI_CATALOG_FILENAME = "ai-catalog.json"
+AI_CATALOG_SCHEMA_VERSION = 1
+AI_CATALOG_SPEC = "agentready-2.0"
 
 
 class AgentPublishError(RuntimeError):
@@ -53,6 +56,7 @@ def publish_agent_docs(pack_dir: Path | str, *, target: str = "agent-docs") -> d
             "basis_report": "basis.report.json",
             "basis_markdown": "BASIS.md",
             "publish": "agent.publish.json",
+            "ai_catalog": AI_CATALOG_FILENAME,
         },
     }
     _write_json(root / "agent.publish.json", payload)
@@ -65,7 +69,71 @@ def publish_agent_docs(pack_dir: Path | str, *, target: str = "agent-docs") -> d
     (root / "MCP_SNIPPETS.md").write_text(_mcp_snippets(root), encoding="utf-8")
     (root / "INSTALL.md").write_text(_install_markdown(root), encoding="utf-8")
     (root / "SOURCE_INDEX.md").write_text(_source_index_markdown(citations, source_scores), encoding="utf-8")
+    _write_json(root / AI_CATALOG_FILENAME, build_ai_catalog(root))
     return payload
+
+
+def build_ai_catalog(root: Path) -> dict[str, Any]:
+    """Manifest of the agent-facing files this publish ships, for /.well-known/ai-catalog.json.
+
+    URLs are relative to the pack directory. The output is deterministic so a
+    re-publish of unchanged content writes identical bytes.
+    """
+
+    resources: list[dict[str, str]] = [
+        {
+            "url": "llms.txt",
+            "type": "text/plain",
+            "title": "llms.txt",
+            "description": "Agent-readable index of the sources in this pack.",
+        },
+        {
+            "url": "llms-full.txt",
+            "type": "text/plain",
+            "title": "llms-full.txt",
+            "description": "Full text of every document in this pack.",
+        },
+    ]
+    for spec_path in _openapi_specs(root):
+        rel = spec_path.relative_to(root).as_posix()
+        resources.append(
+            {
+                "url": rel,
+                "type": "application/vnd.oai.openapi+json",
+                "title": _openapi_title(spec_path) or "OpenAPI description",
+                "description": "OpenAPI description captured in this pack.",
+            }
+        )
+    if (root / "MCP_SNIPPETS.md").is_file():
+        resources.append(
+            {
+                "url": "MCP_SNIPPETS.md",
+                "type": "text/markdown",
+                "title": "DocPull MCP server",
+                "description": "MCP client config for the local `docpull mcp` server that serves this pack.",
+            }
+        )
+    return {
+        "schema_version": AI_CATALOG_SCHEMA_VERSION,
+        "spec": AI_CATALOG_SPEC,
+        "generator": "docpull",
+        "resources": resources,
+    }
+
+
+def _openapi_specs(root: Path) -> list[Path]:
+    candidates = [root / "openapi.spec.json", *root.glob("_fetch/*/openapi.spec.json")]
+    return sorted({path for path in candidates if path.is_file()})
+
+
+def _openapi_title(path: Path) -> str | None:
+    try:
+        spec = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    info = spec.get("info") if isinstance(spec, dict) else None
+    title = info.get("title") if isinstance(info, dict) else None
+    return str(title) if isinstance(title, str) and title.strip() else None
 
 
 def _agent_context_markdown(

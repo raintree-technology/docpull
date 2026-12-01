@@ -73,184 +73,148 @@ def run_feed_pack_cli(argv: list[str] | None = None) -> int:
 
 
 def run_paper_pack_cli(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        prog="docpull paper-pack",
+    return _run_typed_pack_cli(
+        argv,
+        name="paper",
         description="Build a local v3 pack from local papers, arXiv IDs, DOIs, or PubMed IDs",
-    )
-    parser.add_argument(
-        "sources", nargs="+", help="Local file, arxiv:<id>, doi:<doi>, pmid:<id>, or HTTPS metadata URL"
-    )
-    _add_typed_common_args(parser, DEFAULT_PAPER_OUTPUT_DIR, max_items_default=50)
-    parser.add_argument(
-        "--include-full-text",
-        action="store_true",
-        help="Include local full text and arXiv PDF text when parser backends are available",
-    )
-    args = parser.parse_args(argv)
-    return _run_and_print(
-        lambda: build_paper_pack(
-            args.sources,
-            output_dir=args.output_dir,
-            max_items=args.max_items,
-            chunk_tokens=args.chunk_tokens,
-            include_full_text=args.include_full_text,
-            prepare_level=_prepare_level(args),
-            cache_dir=_cache_dir(args),
-            cache_ttl_days=args.cache_ttl,
+        sources_help="Local file, arxiv:<id>, doi:<doi>, pmid:<id>, or HTTPS metadata URL",
+        default_output_dir=DEFAULT_PAPER_OUTPUT_DIR,
+        max_items_default=50,
+        build=build_paper_pack,
+        extra_flag=(
+            "--include-full-text",
+            "Include local full text and arXiv PDF text when parser backends are available",
         ),
-        json_output=args.json_output,
-        success_label="Paper pack",
     )
 
 
 def run_repo_pack_cli(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        prog="docpull repo-pack",
+    return _run_typed_pack_cli(
+        argv,
+        name="repo",
         description="Build a local v3 pack from a public GitHub repository",
-    )
-    parser.add_argument("source", help="GitHub URL or owner/repo[@ref]")
-    _add_typed_common_args(parser, DEFAULT_REPO_OUTPUT_DIR, max_items_default=30)
-    args = parser.parse_args(argv)
-    return _run_and_print(
-        lambda: build_repo_pack(
-            args.source,
-            output_dir=args.output_dir,
-            max_items=args.max_items,
-            chunk_tokens=args.chunk_tokens,
-            prepare_level=_prepare_level(args),
-            cache_dir=_cache_dir(args),
-            cache_ttl_days=args.cache_ttl,
-        ),
-        json_output=args.json_output,
-        success_label="Repo pack",
+        sources_help="GitHub URL or owner/repo[@ref]",
+        default_output_dir=DEFAULT_REPO_OUTPUT_DIR,
+        max_items_default=30,
+        build=build_repo_pack,
+        single_source=True,
     )
 
 
 def run_package_pack_cli(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        prog="docpull package-pack",
+    return _run_typed_pack_cli(
+        argv,
+        name="package",
         description="Build a local v3 pack from npm or PyPI package metadata",
-    )
-    parser.add_argument("source", help="npm:<name> or pypi:<name>")
-    _add_typed_common_args(parser, DEFAULT_PACKAGE_OUTPUT_DIR, max_items_default=25)
-    parser.add_argument(
-        "--include-repo",
-        action="store_true",
-        help="Also include bounded GitHub repo context when metadata links to GitHub",
-    )
-    args = parser.parse_args(argv)
-    return _run_and_print(
-        lambda: build_package_pack(
-            args.source,
-            output_dir=args.output_dir,
-            max_items=args.max_items,
-            chunk_tokens=args.chunk_tokens,
-            include_repo=args.include_repo,
-            prepare_level=_prepare_level(args),
-            cache_dir=_cache_dir(args),
-            cache_ttl_days=args.cache_ttl,
+        sources_help="npm:<name> or pypi:<name>",
+        default_output_dir=DEFAULT_PACKAGE_OUTPUT_DIR,
+        max_items_default=25,
+        build=build_package_pack,
+        single_source=True,
+        extra_flag=(
+            "--include-repo",
+            "Also include bounded GitHub repo context when metadata links to GitHub",
         ),
-        json_output=args.json_output,
-        success_label="Package pack",
     )
 
 
 def run_standards_pack_cli(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        prog="docpull standards-pack",
+    return _run_typed_pack_cli(
+        argv,
+        name="standards",
         description="Build a local v3 pack from RFC, IETF, W3C, or WHATWG standards",
-    )
-    parser.add_argument(
-        "sources",
-        nargs="+",
-        help="rfc:<n>, ietf:<draft>, w3c:<shortname>, whatwg:<url>, or HTTPS standard URL",
-    )
-    _add_typed_common_args(parser, DEFAULT_STANDARDS_OUTPUT_DIR, max_items_default=20)
-    args = parser.parse_args(argv)
-    return _run_and_print(
-        lambda: build_standards_pack(
-            args.sources,
-            output_dir=args.output_dir,
-            max_items=args.max_items,
-            chunk_tokens=args.chunk_tokens,
-            prepare_level=_prepare_level(args),
-            cache_dir=_cache_dir(args),
-            cache_ttl_days=args.cache_ttl,
-        ),
-        json_output=args.json_output,
-        success_label="Standards pack",
+        sources_help="rfc:<n>, ietf:<draft>, w3c:<shortname>, whatwg:<url>, or HTTPS standard URL",
+        default_output_dir=DEFAULT_STANDARDS_OUTPUT_DIR,
+        max_items_default=20,
+        build=build_standards_pack,
     )
 
 
 def run_dataset_pack_cli(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        prog="docpull dataset-pack",
+    return _run_typed_pack_cli(
+        argv,
+        name="dataset",
         description=(
             "Build a v3 pack from local CSV, TSV, JSON, NDJSON, SQLite, or Parquet files, "
             "or bounded HTTPS JSON/CSV snapshots"
         ),
-    )
-    parser.add_argument("sources", nargs="+", help="Local dataset files or HTTPS JSON/CSV URLs")
-    _add_typed_common_args(parser, DEFAULT_DATASET_OUTPUT_DIR, max_items_default=50)
-    args = parser.parse_args(argv)
-    return _run_and_print(
-        lambda: build_dataset_pack(
-            args.sources,
-            output_dir=args.output_dir,
-            max_items=args.max_items,
-            chunk_tokens=args.chunk_tokens,
-            prepare_level=_prepare_level(args),
-        ),
-        json_output=args.json_output,
-        success_label="Dataset pack",
+        sources_help="Local dataset files or HTTPS JSON/CSV URLs",
+        default_output_dir=DEFAULT_DATASET_OUTPUT_DIR,
+        max_items_default=50,
+        build=build_dataset_pack,
+        cached=False,
     )
 
 
 def run_transcript_pack_cli(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        prog="docpull transcript-pack",
+    return _run_typed_pack_cli(
+        argv,
+        name="transcript",
         description="Build a local v3 pack from VTT, SRT, text, JSON, or direct transcript URLs",
-    )
-    parser.add_argument("sources", nargs="+", help="Local transcript files or HTTPS transcript URLs")
-    _add_typed_common_args(parser, DEFAULT_TRANSCRIPT_OUTPUT_DIR, max_items_default=200)
-    args = parser.parse_args(argv)
-    return _run_and_print(
-        lambda: build_transcript_pack(
-            args.sources,
-            output_dir=args.output_dir,
-            max_items=args.max_items,
-            chunk_tokens=args.chunk_tokens,
-            prepare_level=_prepare_level(args),
-        ),
-        json_output=args.json_output,
-        success_label="Transcript pack",
+        sources_help="Local transcript files or HTTPS transcript URLs",
+        default_output_dir=DEFAULT_TRANSCRIPT_OUTPUT_DIR,
+        max_items_default=200,
+        build=build_transcript_pack,
+        cached=False,
     )
 
 
 def run_wiki_pack_cli(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        prog="docpull wiki-pack",
+    return _run_typed_pack_cli(
+        argv,
+        name="wiki",
         description="Build a local v3 pack from Wikimedia/MediaWiki REST page content",
+        sources_help="wiki:<title>, wikipedia:<title>, or Wikimedia/MediaWiki page URL",
+        default_output_dir=DEFAULT_WIKI_OUTPUT_DIR,
+        max_items_default=30,
+        build=build_wiki_pack,
     )
-    parser.add_argument(
-        "sources",
-        nargs="+",
-        help="wiki:<title>, wikipedia:<title>, or Wikimedia/MediaWiki page URL",
-    )
-    _add_typed_common_args(parser, DEFAULT_WIKI_OUTPUT_DIR, max_items_default=30)
+
+
+def _run_typed_pack_cli(
+    argv: list[str] | None,
+    *,
+    name: str,
+    description: str,
+    sources_help: str,
+    default_output_dir: Path,
+    max_items_default: int,
+    build: Callable[..., dict[str, Any]],
+    single_source: bool = False,
+    cached: bool = True,
+    extra_flag: tuple[str, str] | None = None,
+) -> int:
+    """Parse the shared typed-pack flags and call ``build``.
+
+    ``cached=False`` packs still accept the cache flags but never read remote
+    metadata through the typed cache, so the flags are not forwarded.
+    """
+    parser = argparse.ArgumentParser(prog=f"docpull {name}-pack", description=description)
+    if single_source:
+        parser.add_argument("source", help=sources_help)
+    else:
+        parser.add_argument("sources", nargs="+", help=sources_help)
+    _add_typed_common_args(parser, default_output_dir, max_items_default=max_items_default)
+    if extra_flag is not None:
+        parser.add_argument(extra_flag[0], action="store_true", help=extra_flag[1])
     args = parser.parse_args(argv)
+    kwargs: dict[str, Any] = {
+        "output_dir": args.output_dir,
+        "max_items": args.max_items,
+        "chunk_tokens": args.chunk_tokens,
+        "prepare_level": _prepare_level(args),
+    }
+    if extra_flag is not None:
+        dest = extra_flag[0].removeprefix("--").replace("-", "_")
+        kwargs[dest] = getattr(args, dest)
+    if cached:
+        kwargs["cache_dir"] = _cache_dir(args)
+        kwargs["cache_ttl_days"] = args.cache_ttl
+    source = args.source if single_source else args.sources
     return _run_and_print(
-        lambda: build_wiki_pack(
-            args.sources,
-            output_dir=args.output_dir,
-            max_items=args.max_items,
-            chunk_tokens=args.chunk_tokens,
-            prepare_level=_prepare_level(args),
-            cache_dir=_cache_dir(args),
-            cache_ttl_days=args.cache_ttl,
-        ),
+        lambda: build(source, **kwargs),
         json_output=args.json_output,
-        success_label="Wiki pack",
+        success_label=f"{name.capitalize()} pack",
     )
 
 
