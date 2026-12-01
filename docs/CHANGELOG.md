@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   advisories. Every patched soupsieve release requires Python 3.11.5 or newer,
   so `requires-python` is now `>=3.11.5`.
 
+### Fixed
+
+- `pypi:` sources build again under `robots: respect`. Robots matching now honours
+  wildcards, so PyPI's `Disallow: /pypi/*/json` applies; packs fall back to the
+  allowed release feed and record which fields it cannot provide.
+
 ### Added
 
 - `docpull inventory --format record`: what the agent knew per page and per

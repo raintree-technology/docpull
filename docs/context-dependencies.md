@@ -868,6 +868,13 @@ docpull add rfc:9110 --type standards
 docpull add ./metrics.csv --type dataset
 ```
 
+PyPI's robots.txt disallows its JSON API (`/pypi/*/json`) for crawlers, and its
+project pages sit behind a JavaScript challenge. `pypi:` sources therefore read
+the release feed (`/rss/project/<name>/releases.xml`): recent versions with dates
+and the one-line summary. License, repository, Python requirement and the long
+description are left empty, and the pack says so in `limitations`. npm packages
+are unaffected.
+
 Typed project sources do not support `--discover`; the lane source is already
 the explicit dependency. Use `docpull pack prepare --eval-grade` or the lane
 `--eval-grade` flag before relying on standalone typed packs in agent CI loops.

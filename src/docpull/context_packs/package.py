@@ -170,7 +170,14 @@ def _pypi_items(
     name: str, *, max_items: int, constraint: str | None = None
 ) -> tuple[list[TypedPackItem], dict[str, Any]]:
     url = f"https://pypi.org/pypi/{quote(name, safe='')}/json"
-    payload = _read_json(url, accept="application/json")
+    try:
+        payload = _read_json(url, accept="application/json")
+    except ValueError as err:
+        # PyPI's robots.txt disallows /pypi/*/json for crawlers, and its project pages
+        # sit behind a JavaScript challenge. The release feed is allowed.
+        if "Robots.txt disallows" not in str(err):
+            raise
+        return _pypi_feed_items(name, max_items=max_items, constraint=constraint)
     info = _dict_value(payload.get("info"))
     releases = _dict_value(payload.get("releases"))
     latest = _select_version(name, constraint, str(info.get("version") or ""), list(releases))
@@ -196,6 +203,67 @@ def _pypi_items(
         items.append(_pypi_version_item(metadata, latest, releases.get(latest) or []))
     if releases and len(items) < max_items:
         items.append(_release_history_item(metadata, sorted(releases)[-20:]))
+    return items, metadata
+
+
+PYPI_FEED_LIMITATION = (
+    "Built from PyPI's release feed: PyPI's robots.txt disallows its JSON API for crawlers, "
+    "so license, repository, Python requirement and description are not available and the "
+    "release history covers recent releases only."
+)
+
+
+def _pypi_feed_items(
+    name: str, *, max_items: int, constraint: str | None = None
+) -> tuple[list[TypedPackItem], dict[str, Any]]:
+    """Package context from ``/rss/project/<name>/releases.xml``, which robots.txt allows."""
+    from defusedxml import ElementTree
+
+    from ..versions import parse_version
+
+    url = f"https://pypi.org/rss/project/{quote(name, safe='')}/releases.xml"
+    response = read_https_text(url, accept="application/rss+xml, application/xml;q=0.9")
+    try:
+        root = ElementTree.fromstring(response.text)
+    except ElementTree.ParseError as err:
+        raise ContextPackError(f"PyPI release feed for {name} is not valid XML") from err
+    releases: list[tuple[str, str]] = []
+    summary = ""
+    for item in root.iter("item"):
+        version = (item.findtext("title") or "").strip()
+        if version:
+            releases.append((version, (item.findtext("pubDate") or "").strip()))
+            summary = summary or (item.findtext("description") or "").strip()
+    if not releases:
+        raise ContextPackError(f"PyPI has no releases for {name}")
+    versions = [version for version, _ in releases]
+    finals = [v for v in versions if (parsed := parse_version(v)) is not None and not parsed[1]]
+    latest = _select_version(name, constraint, (finals or versions)[0], versions)
+    project = f"https://pypi.org/project/{quote(name, safe='')}/"
+    metadata = {
+        "schema_version": 3,
+        "ecosystem": "pypi",
+        "name": name,
+        "description": summary or None,
+        "latest_version": latest,
+        "license": None,
+        "repository_url": None,
+        "homepage": project,
+        "version_count": len(versions),
+        "registry_url": url,
+        "requires_python": None,
+        "metadata_source": "release_feed",
+        "limitations": [PYPI_FEED_LIMITATION],
+        **_constraint_fields(constraint, latest),
+    }
+    items = [_package_metadata_item(metadata)]
+    if len(items) < max_items:
+        history = "\n".join(f"- `{version}` {published}".rstrip() for version, published in releases)
+        items.append(
+            _package_text_item(
+                metadata, "releases-dated", "Recent releases", f"{PYPI_FEED_LIMITATION}\n\n{history}"
+            )
+        )
     return items, metadata
 
 
