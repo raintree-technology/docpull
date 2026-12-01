@@ -19,7 +19,7 @@ from typing import Any
 
 from . import __version__
 
-FORMATS = ("cyclonedx", "spdx")
+FORMATS = ("cyclonedx", "spdx", "record")
 _NAMESPACE = uuid.UUID("6f1b2c43-5d0e-4f43-9d5c-6a8f0c2d7e11")
 
 
@@ -157,10 +157,99 @@ def spdx(lock: dict[str, Any], records: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def build_inventory(root: Path, fmt: str) -> dict[str, Any]:
+def record(
+    root: Path, lock: dict[str, Any], records: list[dict[str, Any]], citation_files: list[Path]
+) -> dict[str, Any]:
+    """What the agent knew: per page and per saved citation, the snapshot, claims, rights and fetch time.
+
+    Each citation is checked against the locked page: ``matches_lock`` is false
+    when the citation was made from a different version of the page than the
+    one the lock pins. Claim values are included; page text is not.
+    """
+    from .claims import claims_in_span, run_claims
+    from .impact import ImpactError, _load_inputs
+    from .project import project_paths
+
+    run_dir = project_paths(root).runs / str(lock.get("run_id") or "")
+    claims = run_claims(run_dir) if lock.get("run_id") and run_dir.exists() else []
+    by_url = {str(r.get("url") or ""): r for r in records}
+    pages = [
+        {
+            "url": url,
+            "fetched_at": r.get("fetched_at"),
+            "content_hash": r.get("content_hash"),
+            "source": (r.get("metadata") or {}).get("docpull_project_source"),
+            "rights": _rights(r),
+            "claims": sum(1 for c in claims if c["source"]["url"] == url),
+        }
+        for url, r in sorted(by_url.items())
+    ]
+    citations: list[dict[str, Any]] = []
+    for path in citation_files:
+        try:
+            loaded, _ = _load_inputs([path], [])
+        except ImpactError as err:
+            raise ValueError(f"cannot read citations from {path}: {err}") from err
+        for citation in loaded:
+            url = str(citation.get("url") or "")
+            page = by_url.get(url)
+            start, end = citation.get("char_start"), citation.get("char_end")
+            in_span = (
+                claims_in_span(claims, url, start, end)
+                if isinstance(start, int) and isinstance(end, int)
+                else []
+            )
+            citations.append(
+                {
+                    "file": str(path),
+                    "citation": citation.get("id"),
+                    "url": url,
+                    "char_start": start,
+                    "char_end": end,
+                    "locked": page is not None,
+                    "matches_lock": bool(page)
+                    and bool(citation.get("content_hash"))
+                    and citation.get("content_hash") == (page or {}).get("content_hash"),
+                    "fetched_at": (page or {}).get("fetched_at"),
+                    "rights": _rights(page) if page else {},
+                    "claims": [
+                        {
+                            "claim_id": c["claim_id"],
+                            "entity": c["entity"]["name"],
+                            "attribute": c["attribute"],
+                            "value": c["value"],
+                            "unit": c.get("unit"),
+                        }
+                        for c in in_span
+                    ],
+                }
+            )
+    return {
+        "schema_version": 1,
+        "kind": "docpull.context_record",
+        "project": lock.get("project"),
+        "run_id": lock.get("run_id"),
+        "lock_hash": lock.get("lock_hash"),
+        "locked_at": lock.get("generated_at"),
+        "docpull_version": __version__,
+        "pages": pages,
+        "citations": citations,
+        "summary": {
+            "pages": len(pages),
+            "claims": len(claims),
+            "citations": len(citations),
+            "citations_not_matching_lock": sum(1 for c in citations if not c["matches_lock"]),
+            "pages_with_rights_signals": sum(1 for p in pages if p["rights"]),
+        },
+    }
+
+
+def build_inventory(root: Path, fmt: str, citation_files: list[Path] | None = None) -> dict[str, Any]:
     if fmt not in FORMATS:
         raise ValueError(f"unknown inventory format {fmt!r}; choose from {', '.join(FORMATS)}")
     lock, records = _locked(root)
+    if fmt == "record":
+        return record(root, lock, records, citation_files or [])
     return cyclonedx(lock, records) if fmt == "cyclonedx" else spdx(lock, records)
 
 
@@ -169,24 +258,34 @@ def run_inventory_cli(argv: list[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(
         prog="docpull inventory",
-        description="Write the locked web context as a CycloneDX 1.6 or SPDX 2.3 JSON document",
+        description=(
+            "Write the locked web context as a CycloneDX 1.6 or SPDX 2.3 document, or as a"
+            " record of what the agent knew (--format record)"
+        ),
     )
     parser.add_argument("--format", choices=FORMATS, default="cyclonedx")
+    parser.add_argument(
+        "--citations",
+        type=Path,
+        action="append",
+        default=[],
+        help="Saved answers or citation files to include in --format record. Repeat as needed",
+    )
     parser.add_argument("--output", type=Path, default=None, help="File to write (default: stdout)")
     args = parser.parse_args(argv)
     try:
-        document = build_inventory(find_project_root(Path.cwd()), args.format)
-    except ProjectError as err:
+        document = build_inventory(find_project_root(Path.cwd()), args.format, args.citations)
+    except (ProjectError, ValueError) as err:
         print(f"docpull inventory: {err}", file=sys.stderr)
         return 2
     text = json.dumps(document, indent=2, ensure_ascii=False) + "\n"
     if args.output:
         args.output.write_text(text, encoding="utf-8")
-        pages = len(document.get("components") or document.get("packages") or [])
+        pages = len(document.get("components") or document.get("packages") or document.get("pages") or [])
         print(f"Wrote {args.format} inventory with {pages} pages to {args.output}")
     else:
         sys.stdout.write(text)
     return 0
 
 
-__all__ = ["FORMATS", "build_inventory", "cyclonedx", "run_inventory_cli", "spdx"]
+__all__ = ["FORMATS", "build_inventory", "cyclonedx", "record", "run_inventory_cli", "spdx"]

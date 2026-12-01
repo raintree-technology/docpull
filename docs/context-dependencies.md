@@ -647,6 +647,19 @@ URL, the sha256 of the text the agent read, the fetch time, and any license,
 paywall or payment signal the page declared. The document identifies the lock
 by `lock_hash`, so the same lock always produces the same serial number.
 
+### Record of what the agent knew
+
+```bash
+docpull inventory --format record --citations answers/pricing.json --output record.json
+```
+
+The record lists every locked page (fetch time, content hash, rights signals,
+claim count) and, for each saved citation, the page version it was made from,
+whether that version is the one the lock pins (`matches_lock`), and the claims
+inside the cited span. It does not include page text. Keep it with the answer
+for audits and transparency or record-keeping duties; it records what was
+known and when, and does not decide whether a use was compliant.
+
 ## Cleaning up old runs
 
 Every sync keeps its run, a frozen archive, and a query index. `docpull gc`

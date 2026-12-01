@@ -45,3 +45,36 @@ def test_cli_writes_file(project: Path, monkeypatch: pytest.MonkeyPatch, tmp_pat
     out = tmp_path / "bom.json"
     assert run_inventory_cli(["--format", "cyclonedx", "--output", str(out)]) == 0
     assert json.loads(out.read_text(encoding="utf-8"))["bomFormat"] == "CycloneDX"
+
+
+def test_record_ties_citations_to_the_locked_snapshot(project: Path) -> None:
+    claim = json.loads(
+        (project / ".docpull/runs/run_1/claims.jsonl").read_text(encoding="utf-8").splitlines()[0]
+    )
+    url = claim["source"]["url"]
+    answer = project / "answer.json"
+    answer.write_text(
+        json.dumps(
+            {
+                "citations": [
+                    {
+                        "id": "cite_1",
+                        "url": url,
+                        "char_start": 0,
+                        "char_end": claim["span"]["char_end"] + 5,
+                        "content_hash": claim["span"]["content_hash"],
+                    },
+                    {"id": "cite_2", "url": url, "char_start": 0, "char_end": 5, "content_hash": "0" * 64},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    doc = build_inventory(project, "record", [answer])
+    assert doc["kind"] == "docpull.context_record"
+    first, second = doc["citations"]
+    assert first["matches_lock"] is True and first["fetched_at"]
+    assert [c["claim_id"] for c in first["claims"]] == [claim["claim_id"]]
+    assert second["matches_lock"] is False  # cited a different version of the page
+    assert doc["summary"]["citations_not_matching_lock"] == 1
+    assert all("content" not in page for page in doc["pages"])
