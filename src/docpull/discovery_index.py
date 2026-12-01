@@ -163,13 +163,17 @@ def build_shard(project_roots: list[Path], out_dir: Path, name: str) -> dict[str
     return entry
 
 
-async def _fetch_bytes(url: str, limit: int) -> bytes:
-    """GET an HTTPS URL through the DNS-pinned private-network guard, refusing redirects."""
+async def _fetch_bytes(url: str, limit: int, extra_headers: dict[str, str] | None = None) -> bytes:
+    """GET an HTTPS URL through the DNS-pinned private-network guard, refusing redirects.
+
+    Redirects are refused, so ``extra_headers`` (a registry token) never leave ``url``'s host.
+    """
     validator = UrlValidator(allowed_schemes={"https"})
     result = validator.validate(url)
     if not result.is_valid:
         raise DiscoveryIndexError(f"Refusing {url}: {result.rejection_reason}")
     headers = {"User-Agent": f"docpull/{__version__} (+https://github.com/raintree-technology/docpull)"}
+    headers.update(extra_headers or {})
     connector = aiohttp.TCPConnector(resolver=_ValidatedResolver(validator))
     try:
         async with (

@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Registry change pages: `changes/<pack>.json` and `CHANGES.md` list changed
+  page URLs and claim counts per version, with no page content.
+- Verified registry publishers through `/.well-known/docpull-publisher.json`.
+- Private HTTPS registries: `DOCPULL_REGISTRY_TOKEN` is sent as a bearer token
+  to the registry host only.
 - Claims: `docpull claims` lists the facts locked pages state (prices, fees,
   limits, deprecation and effective dates, versions, changelog entries, policy
   clauses), each tied to its span. Rules only, with per-rule precision floors

@@ -121,3 +121,63 @@ def test_single_catalog_source_pins_only_its_url(tmp_path: Path, monkeypatch: py
     assert "https://p.example.com/other" not in seen.urls
     # A consumer's project source fetches the pinned page, not a crawl.
     assert recipe.sources[0].project_source().discovered_urls == ["https://p.example.com/pricing"]
+
+
+def test_build_writes_content_free_change_pages(tmp_path: Path) -> None:
+    pages = {"alpha": {"https://a.example.com/docs/1": "h1"}, "beta": {"https://b.example.com/docs/1": "h2"}}
+    out = tmp_path / "registry"
+    build_registry(CATALOG, out, version="2026.11.30", builder=_fake_builder(pages))
+    pages["alpha"]["https://a.example.com/docs/1"] = "h1-changed"
+    pages["alpha"]["https://a.example.com/docs/2"] = "h3"
+    build_registry(CATALOG, out, version="2026.12.1", builder=_fake_builder(pages))
+
+    history = json.loads((out / "changes" / "alpha.json").read_text(encoding="utf-8"))
+    latest, first = history["entries"]
+    assert latest["version"] == "2026.12.1"
+    assert latest["pages"]["changed"] == ["https://a.example.com/docs/1"]
+    assert latest["pages"]["added"] == ["https://a.example.com/docs/2"]
+    assert latest["pages"]["counts"] == {"added": 1, "removed": 0, "changed": 1, "total": 2}
+    assert first["claims"] is None  # first build has nothing to compare
+    page = (out / "CHANGES.md").read_text(encoding="utf-8")
+    assert "`alpha` | 2026.12.1 | 1 | 1 | 0" in page
+    # Hashes and URLs only: no page text reaches the registry.
+    assert "h1-changed" not in page
+
+
+def test_claim_diff_levels() -> None:
+    from docpull.registry_build import claim_diff
+
+    assert claim_diff({"a": "1"}, {"a": "1"})["level"] == "none"
+    assert claim_diff({"a": "1"}, {"a": "1", "b": "2"})["level"] == "minor"
+    assert claim_diff({"a": "1"}, {"a": "2"}) == {"added": 0, "removed": 0, "changed": 1, "level": "breaking"}
+
+
+def test_publisher_verification_is_recorded_in_the_index(tmp_path: Path) -> None:
+    catalog = Catalog.model_validate(
+        {
+            "packs": [
+                {
+                    "name": "alpha",
+                    "publisher": "a.example.com",
+                    "sources": [{"url": "https://a.example.com/docs"}],
+                }
+            ]
+        }
+    )
+    pages = {"alpha": {"https://a.example.com/docs/1": "h1"}}
+    out = tmp_path / "registry"
+    checked: list[tuple[str, str]] = []
+
+    def verifier(domain: str, name: str) -> bool:
+        checked.append((domain, name))
+        return True
+
+    build_registry(catalog, out, version="1.0.0", builder=_fake_builder(pages), verifier=verifier)
+    index = json.loads((out / "index.json").read_text(encoding="utf-8"))
+    assert checked == [("a.example.com", "alpha")]
+    assert index["packs"]["alpha"]["publisher"]["verified"] is True
+
+    # A later failed proof downgrades the pack even when nothing else changed.
+    build_registry(catalog, out, version="1.0.1", builder=_fake_builder(pages), verifier=lambda d, n: False)
+    index = json.loads((out / "index.json").read_text(encoding="utf-8"))
+    assert index["packs"]["alpha"]["publisher"]["verified"] is False

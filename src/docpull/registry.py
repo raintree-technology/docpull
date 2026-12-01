@@ -49,6 +49,8 @@ from .project import (
 SCHEMA_VERSION = 1
 REGISTRY_URL_ENV = "DOCPULL_REGISTRY_URL"
 REGISTRY_PUBLIC_KEY_ENV = "DOCPULL_REGISTRY_PUBLIC_KEY"
+# Bearer token for a private HTTPS registry. Never sent to the default public registry.
+REGISTRY_TOKEN_ENV = "DOCPULL_REGISTRY_TOKEN"
 DEFAULT_REGISTRY_URL = "https://raw.githubusercontent.com/raintree-technology/docpull-registry/main/"
 # Ed25519 key that signs the default registry's index.json (public half only).
 DEFAULT_REGISTRY_PUBLIC_KEY = "k2wv0zPUlj88D66zXXQD86Knnt66MoJN2ztFitdDg00="  # gitleaks:allow (public key)
@@ -187,10 +189,25 @@ def _local_registry_file(base: str, relative: str) -> Path:
     return target
 
 
+def _registry_auth(base: str) -> dict[str, str] | None:
+    token = os.environ.get(REGISTRY_TOKEN_ENV, "").strip()
+    if not token or base.rstrip("/") == DEFAULT_REGISTRY_URL.rstrip("/"):
+        return None
+    return {"Authorization": f"Bearer {token}"}
+
+
+async def _fetch_registry_bytes(base: str, relative: str, limit: int) -> bytes:
+    url = urljoin(base, relative)
+    if urlsplit(url).netloc != urlsplit(base).netloc:
+        raise RegistryError(f"Registry path leaves the registry host: {relative}")
+    auth = _registry_auth(base)
+    return await (_fetch_bytes(url, limit, auth) if auth else _fetch_bytes(url, limit))
+
+
 async def _read_registry_file(base: str, relative: str, limit: int) -> bytes:
     """Read ``relative`` from an HTTPS registry or a local registry directory."""
     if base.startswith("https://"):
-        return await _fetch_bytes(urljoin(base, relative), limit)
+        return await _fetch_registry_bytes(base, relative, limit)
     target = _local_registry_file(base, relative)
     if not target.is_file():
         raise RegistryError(f"Registry file not found: {target}")
@@ -202,7 +219,7 @@ async def _read_registry_file(base: str, relative: str, limit: int) -> bytes:
 async def _read_optional_registry_file(base: str, relative: str, limit: int) -> bytes | None:
     if base.startswith("https://"):
         try:
-            return await _fetch_bytes(urljoin(base, relative), limit)
+            return await _fetch_registry_bytes(base, relative, limit)
         except DiscoveryIndexError as err:
             if "HTTP 404" in str(err):
                 return None
@@ -285,6 +302,11 @@ def _resolve_version(name: str, requested: str, pack: dict[str, Any]) -> str:
 
 async def fetch_recipe(ref: str, base_url: str | None = None) -> Recipe:
     """Resolve ``name@version`` (or a range) through the registry index and verify the recipe."""
+    recipe, _ = await _fetch_recipe(ref, base_url)
+    return recipe
+
+
+async def _fetch_recipe(ref: str, base_url: str | None = None) -> tuple[Recipe, dict[str, Any]]:
     match = REF.fullmatch(ref.strip())
     if not match:
         raise RegistryError(f"Pack references look like name@version: {ref!r}")
@@ -321,7 +343,7 @@ async def fetch_recipe(ref: str, base_url: str | None = None) -> Recipe:
         raise RegistryError(f"Invalid recipe {name}@{version}: {err}") from err
     if (recipe.name, recipe.version) != (name, version):
         raise RegistryError(f"Registry served {recipe.name}@{recipe.version} for {name}@{version}")
-    return recipe
+    return recipe, pack
 
 
 def _recipe_path(root: Path, name: str, version: str) -> Path:
@@ -394,13 +416,17 @@ def _print_report(report: dict[str, Any]) -> None:
 
 def run_add_recipe_cli(ref: str, *, registry: str | None = None, prog: str = "docpull add") -> int:
     try:
-        recipe = asyncio.run(fetch_recipe(ref, registry))
+        recipe, pack = asyncio.run(_fetch_recipe(ref, registry))
         report = install_recipe(recipe)
     except (RegistryError, ValueError) as err:
         print(f"{prog}: {err}", file=sys.stderr)
         return 1
     if ref.split("@", 1)[1].strip() != recipe.version:
         print(f"Resolved {ref} to {recipe.name}@{recipe.version}")
+    publisher = pack.get("publisher")
+    if isinstance(publisher, dict) and publisher.get("domain"):
+        state = "verified" if publisher.get("verified") is True else "not verified"
+        print(f"Publisher: {publisher['domain']} ({state}, checked {publisher.get('checked', 'unknown')})")
     _print_report(report)
     return 0
 

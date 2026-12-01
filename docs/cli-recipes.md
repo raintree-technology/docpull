@@ -227,6 +227,26 @@ The repository's `registry/catalog.yaml` lists the public packs, and
 `.github/workflows/registry-rebuild.yml` rebuilds them daily into the default
 registry.
 
+Each build also writes what changed, without page content:
+
+- `changes/<pack>.json`: per version, the page URLs added, removed or changed,
+  and claim counts (`none`, `minor` or `breaking`) compared from claim digests.
+- `CHANGES.md`: every pack that changed in the last 7 days.
+
+A catalog pack can name its `publisher` domain. The build marks it verified when
+`https://<domain>/.well-known/docpull-publisher.json` lists the pack:
+
+```json
+{"packs": ["stripe"]}
+```
+
+`docpull add` prints the publisher and whether it was verified. The check runs on
+every build, so removing the file downgrades the pack.
+
+For a private HTTPS registry, set `DOCPULL_REGISTRY_TOKEN`. It is sent as a
+bearer token to the registry host only, never to the default public registry,
+and redirects are refused.
+
 ## Research
 
 `docpull research` answers a question from the web with cited passages. It searches

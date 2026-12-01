@@ -19,6 +19,7 @@ Catalog format::
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import re
@@ -58,6 +59,9 @@ class CatalogSource(BaseModel):
 class CatalogPack(BaseModel):
     name: str = Field(pattern=rf"^{PACK_NAME}$")
     description: str = ""
+    # Domain of the organization behind these sources. Verified when the domain
+    # serves /.well-known/docpull-publisher.json listing this pack name.
+    publisher: str | None = Field(default=None, pattern=r"^[a-z0-9.-]+\.[a-z]{2,}$")
     sources: list[CatalogSource] = Field(min_length=1)
 
     model_config = {"extra": "forbid"}
@@ -162,6 +166,7 @@ def build_registry(
     version: str | None = None,
     key: Path | None = None,
     builder: Callable[[CatalogPack, Path, str], Recipe] = build_pack,
+    verifier: Callable[[str, str], bool] | None = None,
 ) -> dict[str, Any]:
     """Build or refresh every catalog pack into ``out``; return a per-pack report."""
     today = date.today()
@@ -177,10 +182,20 @@ def build_registry(
     report: list[dict[str, Any]] = []
     for pack in selected:
         entry = index["packs"].get(pack.name) or {"versions": {}}
+        if pack.publisher:
+            verified = (verifier or verify_publisher)(pack.publisher, pack.name)
+            entry["publisher"] = {
+                "domain": pack.publisher,
+                "verified": verified,
+                "checked": today.isoformat(),
+            }
+        else:
+            entry.pop("publisher", None)
         pack_version = _next_version(base_version, entry.get("versions") or {})
         try:
             with tempfile.TemporaryDirectory(prefix=f"docpull-registry-{pack.name}-") as scratch:
                 recipe = builder(pack, Path(scratch), pack_version)
+                claims = claim_fingerprint(Path(scratch))
         except RegistryError as err:
             report.append({"name": pack.name, "status": "failed", "error": str(err)})
             continue
@@ -199,10 +214,21 @@ def build_registry(
         target = out / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
+        previous_claims = _read_claims_sidecar(out, index["packs"].get(pack.name))
+        claims_relative = f"packs/{pack.name}/{pack_version}.claims.json"
+        (out / claims_relative).write_text(json.dumps(claims, indent=2, sort_keys=True) + "\n", "utf-8")
+        _record_change(
+            out,
+            pack.name,
+            pack_version,
+            page_diff(previous, recipe),
+            claim_diff(previous_claims, claims) if previous is not None else None,
+        )
         entry.setdefault("versions", {})[pack_version] = {
             "path": relative,
             "sha256": hashlib.sha256(data).hexdigest(),
             "pages": pages,
+            "claims_path": claims_relative,
         }
         entry["latest"] = pack_version
         if pack.description:
@@ -211,6 +237,7 @@ def build_registry(
         report.append({"name": pack.name, "status": "published", "version": pack_version, "pages": pages})
     index_path = out / "index.json"
     index_path.write_text(json.dumps(index, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    write_changes_page(out, today)
     payload: dict[str, Any] = {"schema_version": SCHEMA_VERSION, "index": str(index_path), "packs": report}
     if key is not None:
         signature, public_key = sign_index(index_path, key)
@@ -219,4 +246,161 @@ def build_registry(
     return payload
 
 
-__all__ = ["Catalog", "CatalogPack", "build_pack", "build_registry", "load_catalog"]
+# --- verified publishers -------------------------------------------------------
+
+PUBLISHER_PROOF_PATH = "/.well-known/docpull-publisher.json"
+
+
+def verify_publisher(domain: str, pack_name: str) -> bool:
+    """True when ``https://<domain>/.well-known/docpull-publisher.json`` lists ``pack_name``.
+
+    The file is ``{"packs": ["name", ...]}``. Only someone who controls the
+    domain can publish it, so a listed pack is vouched for by that organization.
+    """
+    import asyncio
+
+    from .discovery_index import DiscoveryIndexError, _fetch_bytes
+
+    try:
+        raw = asyncio.run(_fetch_bytes(f"https://{domain}{PUBLISHER_PROOF_PATH}", 65_536))
+        data = json.loads(raw)
+    except (DiscoveryIndexError, json.JSONDecodeError, UnicodeDecodeError):
+        return False
+    packs = data.get("packs") if isinstance(data, dict) else None
+    return isinstance(packs, list) and pack_name in packs
+
+
+# --- change pages --------------------------------------------------------------
+# What changed per pack, without content: page URLs (already public in recipes)
+# and claim counts from claim_id/value_key digests. No values, no text.
+
+CHANGE_HISTORY = 100
+
+
+def claim_fingerprint(project_root: Path) -> dict[str, str]:
+    """``{claim_id: value_key}`` from the newest run under ``project_root``; digests only."""
+    runs = sorted(
+        (project_root / ".docpull" / "runs").glob("*/claims.jsonl"), key=lambda p: p.stat().st_mtime
+    )
+    if not runs:
+        return {}
+    fingerprint: dict[str, str] = {}
+    for line in runs[-1].read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            claim = json.loads(line)
+            fingerprint[str(claim["claim_id"])] = str(claim["value_key"])
+    return fingerprint
+
+
+def _read_claims_sidecar(out: Path, entry: dict[str, Any] | None) -> dict[str, str]:
+    if not entry or not entry.get("latest"):
+        return {}
+    version = (entry.get("versions") or {}).get(entry["latest"]) or {}
+    path = out / str(version.get("claims_path") or "")
+    if not version.get("claims_path") or not path.is_file():
+        return {}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+
+
+def page_diff(previous: Recipe | None, current: Recipe) -> dict[str, Any]:
+    def pages(recipe: Recipe | None) -> dict[str, str]:
+        return {
+            url: digest
+            for hashes in (recipe.expected.values() if recipe else [])
+            for url, digest in hashes.items()
+        }
+
+    old, new = pages(previous), pages(current)
+    changed = sorted(url for url in old.keys() & new.keys() if old[url] != new[url])
+    return {
+        "added": sorted(new.keys() - old.keys())[:50],
+        "removed": sorted(old.keys() - new.keys())[:50],
+        "changed": changed[:50],
+        "counts": {
+            "added": len(new.keys() - old.keys()),
+            "removed": len(old.keys() - new.keys()),
+            "changed": len(changed),
+            "total": len(new),
+        },
+    }
+
+
+def claim_diff(previous: dict[str, str], current: dict[str, str]) -> dict[str, Any]:
+    added = current.keys() - previous.keys()
+    removed = previous.keys() - current.keys()
+    changed = {key for key in previous.keys() & current.keys() if previous[key] != current[key]}
+    level = "breaking" if removed or changed else "minor" if added else "none"
+    return {"added": len(added), "removed": len(removed), "changed": len(changed), "level": level}
+
+
+def _record_change(
+    out: Path, name: str, version: str, pages: dict[str, Any], claims: dict[str, Any] | None
+) -> None:
+    path = out / "changes" / f"{name}.json"
+    history: dict[str, Any] = {"name": name, "entries": []}
+    if path.is_file():
+        with contextlib.suppress(json.JSONDecodeError):
+            history = json.loads(path.read_text(encoding="utf-8"))
+    entry = {"version": version, "date": date.today().isoformat(), "pages": pages, "claims": claims}
+    history["entries"] = [entry, *[e for e in history.get("entries", []) if e.get("version") != version]][
+        :CHANGE_HISTORY
+    ]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(history, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def write_changes_page(out: Path, today: date, days: int = 7) -> Path:
+    """``CHANGES.md``: every pack that changed in the last ``days`` days."""
+    from datetime import timedelta
+
+    since = (today - timedelta(days=days)).isoformat()
+    rows = []
+    for path in sorted((out / "changes").glob("*.json")):
+        history = json.loads(path.read_text(encoding="utf-8"))
+        for entry in history.get("entries", []):
+            if str(entry.get("date") or "") >= since:
+                rows.append((str(entry["date"]), str(history.get("name")), entry))
+    lines = [f"# What changed in the last {days} days", "", f"Updated {today.isoformat()}.", ""]
+    if not rows:
+        lines.append("No pack changed.")
+    else:
+        lines += [
+            "| Date | Pack | Version | Pages changed | Added | Removed | Claims |",
+            "| --- | --- | --- | --- | --- | --- | --- |",
+        ]
+        for when, name, entry in sorted(rows, key=lambda row: (row[0], row[1]), reverse=True):
+            counts = entry["pages"]["counts"]
+            claims = entry.get("claims")
+            claim_cell = (
+                "first build"
+                if claims is None
+                else f"{claims['level']} ({claims['changed']} changed, {claims['added']} new, "
+                f"{claims['removed']} gone)"
+            )
+            lines.append(
+                f"| {when} | `{name}` | {entry['version']} | {counts['changed']} | {counts['added']}"
+                f" | {counts['removed']} | {claim_cell} |"
+            )
+    lines += [
+        "",
+        "Per-pack history with the changed URLs: `changes/<pack>.json`. Claim counts come from",
+        "digests; no page content or values are published.",
+    ]
+    target = out / "CHANGES.md"
+    target.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return target
+
+
+__all__ = [
+    "Catalog",
+    "CatalogPack",
+    "build_pack",
+    "build_registry",
+    "claim_diff",
+    "claim_fingerprint",
+    "load_catalog",
+    "page_diff",
+    "verify_publisher",
+    "write_changes_page",
+]

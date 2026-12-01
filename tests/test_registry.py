@@ -285,3 +285,20 @@ def test_default_registry_is_verified_with_the_embedded_key(monkeypatch: pytest.
     monkeypatch.setattr(registry, "_read_optional_registry_file", unsigned)
     with pytest.raises(registry.RegistryError, match="signature|unsigned|sig"):
         asyncio.run(registry.fetch_recipe("stripe@latest"))
+
+
+def test_private_registry_token_goes_only_to_private_registries(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[tuple[str, dict[str, str] | None]] = []
+
+    async def fake_fetch(url: str, limit: int, headers: dict[str, str] | None = None) -> bytes:
+        seen.append((url, headers))
+        return b"{}"
+
+    monkeypatch.setattr(registry, "_fetch_bytes", fake_fetch)
+    monkeypatch.setenv(registry.REGISTRY_TOKEN_ENV, "secret-token")
+    asyncio.run(registry._read_registry_file("https://packs.internal.example/", "index.json", 100))
+    asyncio.run(registry._read_registry_file(registry.DEFAULT_REGISTRY_URL, "index.json", 100))
+    assert seen[0][1] == {"Authorization": "Bearer secret-token"}
+    assert seen[1][1] is None
+    with pytest.raises(RegistryError, match="leaves the registry host"):
+        asyncio.run(registry._read_registry_file("https://packs.internal.example/", "//evil.example/x", 100))
