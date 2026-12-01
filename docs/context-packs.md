@@ -1,13 +1,22 @@
 # Context Packs
 
-DocPull context packs are file-backed context dependencies for agents. The
-public release path is deliberately small: fetch or parse sources, prepare a v3
-pack, validate the contract, then export or gate it in CI.
+A context pack is a folder of web context an agent can load: Markdown and
+NDJSON records with provenance, citations and rights sidecars. Packs come from
+any public web source, not only documentation: product and pricing pages,
+changelogs, policies, feeds, papers, repos, packages, standards, datasets and
+transcripts.
+
+Packs and projects are two views of the same pipeline. A project
+(`docpull.yaml` plus `.docpull/context.lock.json`, see
+[context dependencies](context-dependencies.md)) pins sources over time and
+extracts [claims](claims.md); a pack is a portable snapshot you prepare,
+validate, export or gate in CI. The release path is deliberately small: fetch or
+parse sources, prepare a v3 pack, validate the contract, then export it.
 
 ## Core Path
 
 ```bash
-docpull https://docs.example.com --max-pages 25 -o packs/example
+docpull https://example.com --max-pages 25 -o packs/example
 docpull parse ./docs --output-dir packs/local-docs
 docpull openapi-pack ./openapi.json --output-dir packs/api
 docpull feed-pack https://example.com/news --output-dir packs/news
