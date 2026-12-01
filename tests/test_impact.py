@@ -272,7 +272,7 @@ def test_number_change_is_contradicted_with_values_candidate_and_section(headed)
     assert payload["summary"]["reworded"] == 0
 
 
-def test_same_numbers_different_wording_is_stale_reworded(headed) -> None:
+def test_same_claims_different_wording_is_reworded(headed) -> None:
     root, pages, saved = headed
     pages[DOC] = OLD_DOC.replace(
         "The limit is 100 requests per minute for each key.",
@@ -281,9 +281,24 @@ def test_same_numbers_different_wording_is_stale_reworded(headed) -> None:
     update_project(root=root, run_id="run_2")
 
     limit, _auth = _items(citation_impact([saved], root=root))
+    assert limit["status"] == "reworded"
+    assert limit["change"] == "reworded"
+    assert limit["rule"] == "claims.unchanged"
+    assert limit["claims"]
+    assert "old_values" not in limit
+
+
+def test_same_numbers_without_claims_stays_stale_reworded(headed) -> None:
+    root, pages, saved = headed
+    pages[DOC] = OLD_DOC.replace(
+        "The limit is 100 requests per minute for each key.",
+        "The limit for each key is 100 requests per minute.",
+    )
+    update_project(root=root, run_id="run_2")
+
+    limit, _auth = _items(citation_impact([saved], root=root, values=False))
     assert limit["status"] == "stale"
     assert limit["change"] == "reworded"
-    assert "old_values" not in limit
 
 
 def test_removed_passage_is_stale_removed(headed) -> None:
@@ -435,7 +450,9 @@ def test_impact_cli_fail_on_contradicted(headed, monkeypatch, capsys) -> None:
     )
     update_project(root=root, run_id="run_3")
     assert main(["impact", str(saved), "--fail-on", "contradicted"]) == 0
-    assert main(["impact", str(saved)]) == 1
+    # Every fact in the passage is unchanged, so the rewording is not a failure.
+    assert main(["impact", str(saved)]) == 0
+    assert main(["impact", str(saved), "--no-values"]) == 1
 
 
 def test_ci_gate_counts_contradicted_but_not_reworded(headed, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -495,7 +512,7 @@ def test_contradicted_and_reworded_items_name_their_rule(headed) -> None:
     payload = citation_impact([saved], root=root)
     limit, auth = _items(payload)
     assert (limit["status"], limit["rule"]) == ("contradicted", "values.changed_same_unit")
-    assert (auth["status"], auth["change"], auth["rule"]) == ("stale", "reworded", "overlap.same_numbers")
+    assert (auth["status"], auth["change"], auth["rule"]) == ("reworded", "reworded", "claims.unchanged")
     assert payload["values"] is True
 
 

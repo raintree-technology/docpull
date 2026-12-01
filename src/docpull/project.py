@@ -228,6 +228,9 @@ class ProjectSource(BaseModel):
     # Content age policy: records whose own page date (updated, else published) is
     # older than this count as aged. Pages without a date are reported as undated.
     max_content_age: str | None = None
+    # Whether this source publishes about itself (a vendor's own docs or pricing).
+    # ``None`` infers it per page; see ``record_meta.infer_first_party``.
+    first_party: bool | None = None
 
     model_config = {"extra": "forbid"}
 
@@ -424,6 +427,8 @@ class ProjectCIConfig(BaseModel):
         description="Saved query results or basis files (relative to the project) to check with `impact`",
     )
     max_stale_citations: int = Field(0, ge=0)
+    # Fail when more than this many claim groups disagree across sources. Unset skips the gate.
+    max_disputed_claims: int | None = Field(None, ge=0)
 
     model_config = {"extra": "forbid"}
 
@@ -492,6 +497,22 @@ class ProjectFreshnessConfig(BaseModel):
             raise ValueError(str(err)) from err
 
 
+class ContextNeed(BaseModel):
+    """One fact the agent must know: covered when a locked claim matches it.
+
+    ``entity`` matches as a word substring of the claim's entity name;
+    ``scope`` entries must all match the claim's scope.
+    """
+
+    id: str = Field(min_length=1, max_length=120)
+    attribute: str = Field(min_length=1, max_length=120)
+    entity: str | None = Field(None, max_length=200)
+    scope: dict[str, str] = Field(default_factory=dict)
+    description: str | None = Field(None, max_length=500)
+
+    model_config = {"extra": "forbid"}
+
+
 class ProjectConfig(BaseModel):
     """Persistent project configuration."""
 
@@ -506,6 +527,8 @@ class ProjectConfig(BaseModel):
     # Omitted from docpull.yaml unless set, so existing configs round-trip unchanged.
     query: ProjectQueryConfig | None = None
     freshness: ProjectFreshnessConfig | None = None
+    # Context contract: facts the agent must know. CI fails on uncovered or disputed needs.
+    needs: list[ContextNeed] | None = None
 
     model_config = {"extra": "forbid"}
 
@@ -867,6 +890,11 @@ def run_diff_cli(argv: list[str] | None = None) -> int:
         default="auto",
         help="local: offline heuristic summary; on: BYOK model summary; auto: model if configured",
     )
+    parser.add_argument(
+        "--claims",
+        action="store_true",
+        help="Classify the change by claims: patch (no fact changed), minor (new facts), breaking",
+    )
     parser.add_argument("--json", action="store_true", dest="json_output")
     args = parser.parse_args(argv)
     console = Console()
@@ -875,6 +903,7 @@ def run_diff_cli(argv: list[str] | None = None) -> int:
             from_run_id=args.from_run_id,
             to_run_id=args.to_run_id,
             semantic=args.semantic,
+            claims=args.claims,
         )
     except ProjectError as err:
         console.print("[red]Project error:[/red] " + escape(str(err)))
@@ -2047,6 +2076,7 @@ def diff_project(
     semantic: str = "auto",
     semantic_client: SemanticClient | None = None,
     root: Path | None = None,
+    claims: bool = False,
 ) -> dict[str, Any]:
     project_root = find_project_root(root or Path.cwd())
     config = load_project_config(project_root)
@@ -2099,6 +2129,12 @@ def diff_project(
         "source_health_delta": health_delta,
         "semantic": semantic_payload,
     }
+    if claims:
+        from .claims import diff_claims, run_claims
+
+        payload["claims"] = diff_claims(
+            run_claims(old_run_dir), run_claims(new_run_dir), changed_urls=base["changed_urls"]
+        )
     typed_changes = _typed_source_changes(old_run_dir, new_run_dir, old_rows, new_rows)
     if typed_changes:
         # Only present when something moved, so diffs without typed changes stay byte-identical.
@@ -2984,15 +3020,28 @@ def _finalize_project_run(
 ) -> dict[str, Any]:
     paths = project_paths(project_root)
     finished_at = utc_now_iso()
+    from .claims import write_run_claims
     from .freshness import annotate_record_dates
+    from .record_meta import annotate_record
 
+    sources_by_name = {source.name: source for source in config.sources}
     for record in records:
         annotate_record_dates(record)
+        raw_metadata = record.get("metadata")
+        source_name = raw_metadata.get("docpull_project_source") if isinstance(raw_metadata, dict) else None
+        source = sources_by_name.get(str(source_name or ""))
+        annotate_record(
+            record,
+            source_url=source.url if source else None,
+            source_type=source.type if source else None,
+            first_party=source.first_party if source else None,
+        )
     source_entries = _write_run_sources(run_dir, records)
     chunks = _build_chunks(records)
     _write_jsonl(run_dir / "documents.jsonl", records)
     _write_jsonl(run_dir / "documents.ndjson", records)
     _write_jsonl(run_dir / "chunks.jsonl", chunks)
+    claim_count = write_run_claims(run_dir, records)
     _write_jsonl(run_dir / "errors.jsonl", errors)
     _write_json(
         run_dir / "source-health.json",
@@ -3027,6 +3076,7 @@ def _finalize_project_run(
             "source_count": len(source_health),
             "document_count": len(records),
             "chunk_count": len(chunks),
+            "claim_count": claim_count,
             "failed_count": len(errors),
             "skipped_count": len(skips),
             "robots_blocked": sum(_safe_int(item.get("robots_blocked_count")) for item in source_health),
@@ -3036,6 +3086,7 @@ def _finalize_project_run(
             "run": "run.json",
             "documents_jsonl": "documents.jsonl",
             "chunks_jsonl": "chunks.jsonl",
+            "claims_jsonl": "claims.jsonl",
             "manifest": "manifest.json",
             "errors": "errors.jsonl",
             "accounting": "accounting.json",
@@ -3251,6 +3302,10 @@ def save_project_config(root: Path, config: ProjectConfig) -> None:
         data.pop("query", None)
     if data.get("freshness") is None:
         data.pop("freshness", None)
+    if data.get("needs") is None:
+        data.pop("needs", None)
+    if isinstance(data.get("ci"), dict) and data["ci"].get("max_disputed_claims") is None:
+        data["ci"].pop("max_disputed_claims", None)
     crawl = data.get("crawl")
     if isinstance(crawl, dict):
         for field, default in _CRAWL_TIDY_DEFAULTS.items():
@@ -3261,7 +3316,7 @@ def save_project_config(root: Path, config: ProjectConfig) -> None:
         for field in _SOURCE_FETCH_OPTION_FIELDS:
             if source.get(field) is None or _fetch_option_default(field, source.get(field)):
                 source.pop(field, None)
-        for field in ("stale_after", "max_content_age"):
+        for field in ("stale_after", "max_content_age", "first_party"):
             if source.get(field) is None:
                 source.pop(field, None)
     text = yaml.safe_dump(data, sort_keys=False)
@@ -5064,6 +5119,30 @@ def _project_review_markdown(payload: dict[str, Any]) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
+def _print_claim_diff(console: Console, claims: dict[str, Any]) -> None:
+    summary = _dict_value(claims.get("summary"))
+    console.print("")
+    console.print(
+        f"[bold]Claims: {claims.get('level')}[/bold] "
+        f"changed={summary.get('changed', 0)} validity={summary.get('validity_changed', 0)} "
+        f"added={summary.get('added', 0)} removed={summary.get('removed', 0)} "
+        f"patch-only pages={summary.get('patch_only_urls', 0)}"
+    )
+    for item in list(claims.get("changed") or [])[:10]:
+        old, new = item["old"], item["new"]
+        unit = f" {new['unit']}" if new.get("unit") else ""
+        console.print(
+            f"~ {escape(str(new['entity']))} / {escape(str(new['attribute']))}: "
+            f"{escape(str(old['value']))} -> {escape(str(new['value']))}{escape(unit)}  "
+            f"{_display_url_path(new['url'])}"
+        )
+    for item in list(claims.get("removed") or [])[:5]:
+        console.print(
+            f"- {escape(str(item['entity']))} / {escape(str(item['attribute']))} = "
+            f"{escape(str(item['value']))}"
+        )
+
+
 def _print_project_diff(console: Console, payload: dict[str, Any]) -> None:
     summary = _dict_value(payload.get("summary"))
     console.print(
@@ -5108,6 +5187,9 @@ def _print_project_diff(console: Console, payload: dict[str, Any]) -> None:
         _print_url_group(console, "Added pages", added_urls, "+")
     if removed_urls:
         _print_url_group(console, "Removed pages", removed_urls, "-")
+    claims = payload.get("claims")
+    if isinstance(claims, dict):
+        _print_claim_diff(console, claims)
     health_delta = payload.get("source_health_delta")
     if isinstance(health_delta, list) and health_delta:
         console.print("")

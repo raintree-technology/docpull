@@ -1708,6 +1708,10 @@ def main(argv: list[str] | None = None) -> int:
         from .impact import run_impact_cli
 
         return run_impact_cli(raw_argv[1:])
+    if raw_argv and raw_argv[0] == "claims":
+        from .claims import run_claims_cli
+
+        return run_claims_cli(raw_argv[1:])
     if raw_argv and raw_argv[0] == "deps":
         from .project import run_deps_cli
 

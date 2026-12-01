@@ -51,6 +51,7 @@ class CIThresholds:
     citations: tuple[str, ...] = ()
     max_stale_citations: int = 0
     citation_semantic: bool = False
+    max_disputed_claims: int | None = None
 
 
 def run_context_ci_cli(argv: list[str] | None = None) -> int:
@@ -102,6 +103,11 @@ def run_context_ci_cli(argv: list[str] | None = None) -> int:
         "--max-stale-citations", type=int, help="Allowed stale, contradicted or broken citations"
     )
     parser.add_argument(
+        "--max-disputed-claims",
+        type=int,
+        help="Project mode: allowed claim groups where sources disagree (unset skips the gate)",
+    )
+    parser.add_argument(
         "--citation-semantic",
         action="store_true",
         help="Check saved citations with a local embedding model too (needs docpull[vectors])",
@@ -118,6 +124,8 @@ def run_context_ci_cli(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.max_stale_citations is not None and args.max_stale_citations < 0:
         parser.error("--max-stale-citations must be zero or more")
+    if args.max_disputed_claims is not None and args.max_disputed_claims < 0:
+        parser.error("--max-disputed-claims must be zero or more")
 
     console = Console()
     try:
@@ -138,6 +146,7 @@ def run_context_ci_cli(argv: list[str] | None = None) -> int:
                 "citations": tuple(str(Path(item).resolve()) for item in args.citations or ()),
                 "max_stale_citations": args.max_stale_citations,
                 "citation_semantic": args.citation_semantic,
+                "max_disputed_claims": args.max_disputed_claims,
             },
         )
     except ContextCIError as err:
@@ -241,6 +250,8 @@ def run_context_ci(
     )
     gates.append(_context_predictions_gate(pack_dir, predictions_path, thresholds, grader=prediction_grader))
     gates.append(_citation_impact_gate(target, pack_dir, thresholds))
+    if target["mode"] == "project":
+        gates.extend(_claims_gates(target, thresholds))
 
     if sync_payload:
         gates.append(_gate("project_sync", "pass", "Project sync completed before CI.", details=sync_payload))
@@ -382,6 +393,9 @@ def _resolve_thresholds(
             _coalesce(cli.get("max_stale_citations"), config_values.get("max_stale_citations"), 0)
         ),
         citation_semantic=bool(cli.get("citation_semantic")),
+        max_disputed_claims=_optional_int(
+            _coalesce(cli.get("max_disputed_claims"), config_values.get("max_disputed_claims"), None)
+        ),
     )
 
 
@@ -747,6 +761,11 @@ def _build_report(
             "require_rights": list(thresholds.require_rights),
             "max_stale_citations": thresholds.max_stale_citations,
             "citation_semantic": thresholds.citation_semantic,
+            **(
+                {"max_disputed_claims": thresholds.max_disputed_claims}
+                if thresholds.max_disputed_claims is not None
+                else {}
+            ),
         },
         "gates": gates,
         "artifacts": {
@@ -925,6 +944,75 @@ def _citation_impact_gate(target: dict[str, Any], pack_dir: Path, thresholds: CI
         details={k: summary.get(k, 0) for k in (*IMPACT_STATUSES, "total")},
         artifacts={"impact": "impact.json"},
     )
+
+
+def _claims_gates(target: dict[str, Any], thresholds: CIThresholds) -> list[dict[str, Any]]:
+    """``disputed_claims`` and ``context_needs``: skipped unless configured, so default CI is unchanged."""
+    from .project import ProjectError, load_project_config
+
+    root = Path(target["project_root"])
+    try:
+        config = load_project_config(root)
+    except ProjectError:
+        return []
+    if thresholds.max_disputed_claims is None and not config.needs:
+        return []
+    run_id = target.get("latest_run_id")
+    if not run_id:
+        return []
+    from .claims import _project_run, agreement, run_claims
+    from .context_needs import check_needs
+
+    try:
+        run_dir, _ = _project_run(root, str(run_id))
+    except ProjectError as err:
+        return [_gate("claims", "fail", str(err))]
+    claims = run_claims(run_dir)
+    gates: list[dict[str, Any]] = []
+    if thresholds.max_disputed_claims is not None:
+        groups = agreement(claims)
+        disputed = int(groups["summary"]["disagree"])
+        gates.append(
+            _gate(
+                "disputed_claims",
+                "pass" if disputed <= thresholds.max_disputed_claims else "fail",
+                f"{disputed} claim groups disagree across sources."
+                if disputed
+                else "No locked sources disagree on a claim.",
+                value=disputed,
+                threshold=thresholds.max_disputed_claims,
+                details={
+                    "groups": [
+                        {
+                            "entity": g["entity"],
+                            "attribute": g["attribute"],
+                            "scope": g["scope"],
+                            "values": [v["value"] for v in g["values"]],
+                        }
+                        for g in groups["groups"]
+                        if g["status"] == "disagree"
+                    ][:20]
+                },
+            )
+        )
+    if config.needs:
+        report = check_needs([need.model_dump() for need in config.needs], claims)
+        summary = report["summary"]
+        bad = [row for row in report["needs"] if row["status"] != "covered"]
+        gates.append(
+            _gate(
+                "context_needs",
+                "fail" if bad else "pass",
+                f"{summary['uncovered']} needs uncovered, {summary['disputed']} disputed, "
+                f"of {summary['total']}."
+                if bad
+                else f"All {summary['total']} needs are covered by locked claims.",
+                value=len(bad),
+                threshold=0,
+                details={"needs": [{"id": r["id"], "status": r["status"]} for r in report["needs"]]},
+            )
+        )
+    return gates
 
 
 def _gate(

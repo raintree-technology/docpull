@@ -13,6 +13,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   advisories. Every patched soupsieve release requires Python 3.11.5 or newer,
   so `requires-python` is now `>=3.11.5`.
 
+### Added
+
+- Claims: `docpull claims` lists the facts locked pages state (prices, fees,
+  limits, deprecation and effective dates, versions, changelog entries, policy
+  clauses), each tied to its span. Rules only, with per-rule precision floors
+  checked against labeled cases. Every sync writes `claims.jsonl`.
+- `docpull diff --claims` classifies a lock update as patch, minor or breaking.
+- `docpull claims --agreement` groups claims across sources as agree, disagree
+  or single source, first-party first.
+- Context contracts: `needs` in `docpull.yaml`, `docpull claims --needs`, and the
+  `context_needs` and `disputed_claims` CI gates (skipped unless configured).
+- Record metadata: `metadata.record` with `kind`, `publisher`, `author` and
+  `first_party`, each with the rule that set it. `first_party` per source.
+
+### Changed
+
+- `docpull impact` checks the facts a changed passage states: a rewording whose
+  claims are unchanged is `reworded` instead of `stale`, and a changed claim
+  value is `contradicted`. `--no-values` keeps the old behavior.
+
 ## [6.11.0] - 2026-11-30
 
 ### Changed

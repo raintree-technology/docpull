@@ -161,7 +161,15 @@ def _display(value: float) -> int | float:
 
 def _facts(text: str) -> list[tuple[str, str, float, int | float, str, str]]:
     """Return ``(term, dimension, normalized, value, unit, canonical term)`` facts in ``text``."""
-    facts = []
+    return [
+        (f["term"], f["dimension"], f["normalized"], f["value"], f["unit"], f["name"])
+        for f in fact_spans(text)
+    ]
+
+
+def fact_spans(text: str) -> list[dict[str, Any]]:
+    """Facts in ``text`` with the character span from the key term to the value."""
+    facts: list[dict[str, Any]] = []
     for term_match in _TERM_RE.finditer(text):
         name = next(_TERMS[int(key[1:])][0] for key, value in term_match.groupdict().items() if value)
         gap = _GAP_RE.match(text, term_match.end())
@@ -214,7 +222,18 @@ def _facts(text: str) -> list[tuple[str, str, float, int | float, str, str]]:
         label = name
         if qualifier and qualifier.group(1).lower() not in _QUALIFIER_SKIP:
             label = f"{qualifier.group(1).lower()} {name}"
-        facts.append((label, dimension, round(normalized, 9), _display(value), unit, name))
+        facts.append(
+            {
+                "term": label,
+                "dimension": dimension,
+                "normalized": round(normalized, 9),
+                "value": _display(value),
+                "unit": unit,
+                "name": name,
+                "start": term_match.start(),
+                "end": found.end(),
+            }
+        )
     return facts
 
 
@@ -277,4 +296,4 @@ def find_conflicts(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return conflicts
 
 
-__all__ = ["find_conflicts"]
+__all__ = ["fact_spans", "find_conflicts"]

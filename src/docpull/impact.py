@@ -505,14 +505,84 @@ def _citation_item(
     content = str(current.get("content") or "")
     offset = _passage_in(passage, content)
     if offset is None:
-        return {
-            **item,
-            **_classify_change(
-                passage, content, _old_section(old_content, passage, start), similarity, values=values
-            ),
-        }
+        result = _classify_change(
+            passage, content, _old_section(old_content, passage, start), similarity, values=values
+        )
+        if old is not None and values:
+            result = _claims_tier(result, passage, old, current, start)
+        return {**item, **result}
     relocated = offset != citation.get("char_start")
     return {**item, "status": "valid", "reason": "cited passage still present", "relocated": relocated}
+
+
+def _claims_tier(
+    result: dict[str, Any],
+    passage: str,
+    old: dict[str, Any],
+    current: dict[str, Any],
+    start: Any,
+) -> dict[str, Any]:
+    """Refine a changed-passage verdict with the facts the passage states.
+
+    Claims are extracted from the whole old and new documents, so a claim keeps
+    its entity and scope from the surrounding headings. When every claim in the
+    cited passage still holds with the same value, a reworded passage is
+    ``reworded`` (rule ``claims.unchanged``). When one of them now has a different
+    value, the citation is ``contradicted`` (rule ``claims.value_changed``).
+    Passages with no claims keep the lexical verdict.
+    """
+    from .claims import claims_in_span, extract_claims
+
+    old_content = str(old.get("content") or "")
+    if not (isinstance(start, int) and old_content[start : start + len(passage)] == passage):
+        start = old_content.find(passage)
+    if start < 0:
+        return result
+    url = str(old.get("url") or "")
+    cited = claims_in_span(extract_claims(old), url, start, start + len(passage))
+    if not cited:
+        return result
+    now = {claim["claim_id"]: claim for claim in extract_claims(current)}
+    changed = [
+        (claim, now[claim["claim_id"]])
+        for claim in cited
+        if claim["claim_id"] in now and now[claim["claim_id"]]["value_key"] != claim["value_key"]
+    ]
+    if changed and result.get("status") != "contradicted":
+        return {
+            **{k: v for k, v in result.items() if k not in {"rule", "reason", "change"}},
+            "status": "contradicted",
+            "change": "values_changed",
+            "rule": "claims.value_changed",
+            "claims": [
+                {
+                    "claim_id": before["claim_id"],
+                    "attribute": before["attribute"],
+                    "old_value": before["value"],
+                    "new_value": after["value"],
+                    "unit": after["unit"],
+                    "new_span": {
+                        "char_start": after["span"]["char_start"],
+                        "char_end": after["span"]["char_end"],
+                    },
+                }
+                for before, after in changed
+            ],
+            "reason": "a fact the cited passage states now has a different value",
+        }
+    unchanged = all(
+        claim["claim_id"] in now and now[claim["claim_id"]]["value_key"] == claim["value_key"]
+        for claim in cited
+    )
+    if unchanged and result.get("status") == "stale" and result.get("change") == "reworded":
+        return {
+            **result,
+            "status": "reworded",
+            "rule": "claims.unchanged",
+            "claims": [{"claim_id": claim["claim_id"], "attribute": claim["attribute"]} for claim in cited],
+            "reason": "cited passage was reworded; every fact it states is unchanged",
+        }
+    return result
 
 
 def _old_section(old_content: str, passage: str, start: Any) -> list[str] | None:

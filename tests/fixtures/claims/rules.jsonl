@@ -1,0 +1,44 @@
+{"text": "## Pro\n\nPro costs $20 per month.", "expect": [["price.amount_per", "price", 20]]}
+{"text": "## Team\n\nTeam is $12/user billed annually.", "expect": [["price.amount_per", "price", 12]]}
+{"text": "## Enterprise\n\nContact sales for pricing.", "expect": []}
+{"text": "## Pro\n\nPro was $15 per month, now cheaper.", "expect": []}
+{"text": "## Plans\n\nPlans start from $9 per month.", "expect": []}
+{"text": "## Storage\n\nExtra storage is $0.023 per GB.", "expect": [["price.amount_per", "price", 0.023]]}
+{"text": "## Requests\n\nRequests cost $0.20 per million requests.", "expect": [["price.amount_per", "price", 0.2]]}
+{"text": "## Basic\n\nBasic is $1,200 per year.", "expect": [["price.amount_per", "price", 1200]]}
+{"text": "## Example\n\nIf you charge $50 the customer pays $50.", "expect": []}
+{"text": "## Seats\n\nSeats cost $8 per seat.", "expect": [["price.amount_per", "price", 8]]}
+{"text": "## Tiers\n\nStarter is $10 per month. Growth is $25 per month.", "expect": []}
+{"text": "## Cards\n\nDomestic cards: 2.9% + 30\u00a2 per transaction.", "expect": [["price.percent_fee", "fee", "2.9% + 0.30"]]}
+{"text": "## Payouts\n\nInstant payouts cost 1.5% + $0.25.", "expect": [["price.percent_fee", "fee", "1.5% + 0.25"]]}
+{"text": "## Growth\n\nRevenue grew 25% year over year.", "expect": []}
+{"text": "## ACH\n\nACH debits are 0.8% + $0 capped at $5.", "expect": [["price.percent_fee", "fee", "0.8% + 0.00"]]}
+{"text": "## Pricing\n\n| Item | Free | Pro |\n| --- | --- | --- |\n| Base | $0 | $20/month |\n", "expect": [["price.table", "base", 0], ["price.table", "base", 20]]}
+{"text": "## Matrix\n\n| Feature | Free | Pro |\n| --- | --- | --- |\n| SSO | No | Yes |\n", "expect": []}
+{"text": "## Usage\n\n| Model | Input | Output |\n| --- | --- | --- |\n| small | $0.15 | $0.60 |\n| large | $3 | $15 |\n", "expect": [["price.table", "small", 0.15], ["price.table", "small", 0.6], ["price.table", "large", 3], ["price.table", "large", 15]]}
+{"text": "## Limits\n\nThe rate limit is 100 requests per minute.", "expect": [["fact.limit", "rate limit", 100]]}
+{"text": "## Uploads\n\nFiles have a maximum size of 50 MB.", "expect": [["fact.limit", "max size", 50]]}
+{"text": "## Timeouts\n\nThe request timeout is 30 seconds.", "expect": [["fact.limit", "request timeout", 30]]}
+{"text": "## Story\n\nWe walked 100 steps to the office.", "expect": []}
+{"text": "## Tokens\n\nAccess tokens expire after 1 hour.", "expect": [["fact.limit", "tokens expiry", 1]]}
+{"text": "## v1\n\nThe v1 API is deprecated and will be removed on March 1, 2027.", "expect": [["date.deprecation", "deprecation_date", "2027-03-01"]]}
+{"text": "## Legacy\n\nLegacy keys will be retired by 2026-12-31.", "expect": [["date.deprecation", "deprecation_date", "2026-12-31"]]}
+{"text": "## Models\n\nThis model will be shut down in June 2027.", "expect": [["date.deprecation", "deprecation_date", "2027-06"]]}
+{"text": "## Notes\n\nWe deprecated nothing this quarter.", "expect": []}
+{"text": "## History\n\nFounded on March 1, 2010.", "expect": []}
+{"text": "## Terms\n\nThese terms are effective January 1, 2027.", "expect": [["date.effective", "effective_date", "2027-01-01"]]}
+{"text": "## Prices\n\nStarting 2027-02-01, prices change.", "expect": [["date.effective", "effective_date", "2027-02-01"]]}
+{"text": "## Plan\n\nAs of 3 April 2027 the plan includes SSO.", "expect": [["date.effective", "effective_date", "2027-04-03"]]}
+{"text": "## Install\n\nThe latest version is 4.2.1.", "expect": [["version.current", "current_version", "4.2.1"]]}
+{"text": "## Install\n\nThe current stable release is v18.3.", "expect": [["version.current", "current_version", "18.3"]]}
+{"text": "## Install\n\nVersion 2.0 added streaming.", "expect": []}
+{"text": "## Install\n\nRequires Python 3.10 or newer.", "expect": []}
+{"url": "https://example.com/changelog", "text": "# Changelog\n\n## 2027-01-10\n\nAdded webhooks.\n\n## March 3, 2027 - Batch API\n\nBatch is GA.", "expect": [["changelog.entry", "released_on", "2027-01-10"], ["changelog.entry", "released_on", "2027-03-03"]]}
+{"url": "https://example.com/blog/post", "text": "# Post\n\n## 2027-01-10\n\nAdded webhooks.", "expect": []}
+{"kind": "policy", "url": "https://example.com/terms", "text": "# Terms\n\n1. Acceptance\n\nBy using the service you agree.\n\n2. Payment\n\nFees are due monthly.\n", "expect": [["policy.clause", "clause_text", null], ["policy.clause", "clause_text", null]]}
+{"url": "https://example.com/docs", "text": "# Steps\n\n1. Install\n\nRun pip.\n\n2. Configure\n\nSet keys.\n", "expect": []}
+{"url": "https://example.org/downloads/", "text": "## Windows\n\nOur certificate subject is the foundation and as of 14th October 2024 the certificate authority is Microsoft.", "expect": []}
+{"text": "## Compute\n\nFunctions cost $0.60 per 1M\n\nCustom limits apply.", "expect": []}
+{"text": "## Readers\n\nApps on Device data usage limited to 10 GB per reader per month.", "expect": [["fact.limit", "usage limit", 10]]}
+{"text": "## Sandbox\n\nSandbox Creations\n\n5K / month included\n\n$0.60 per 1,000,000 creations\n\nCustom", "expect": [["price.amount_per", "price", 0.6]], "unit": "$ per million creations"}
+{"text": "# Pricing\ncontrol your costs\n\nHobby\n\n$0/mo.\n\nStart here.", "expect": [["price.amount_per", "price", 0]], "entity": "Pricing / Hobby"}
