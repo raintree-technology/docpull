@@ -2233,8 +2233,11 @@ def diff_project(
     if claims:
         from .claims import diff_claims, run_claims
 
-        payload["claims"] = diff_claims(
-            run_claims(old_run_dir), run_claims(new_run_dir), changed_urls=base["changed_urls"]
+        from .reliance import annotate_claim_diff, load_reliance
+
+        payload["claims"] = annotate_claim_diff(
+            diff_claims(run_claims(old_run_dir), run_claims(new_run_dir), changed_urls=base["changed_urls"]),
+            load_reliance(project_root),
         )
     typed_changes = _typed_source_changes(old_run_dir, new_run_dir, old_rows, new_rows)
     if typed_changes:

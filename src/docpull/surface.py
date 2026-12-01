@@ -39,6 +39,7 @@ PUBLIC_CLI_COMMANDS: tuple[CliCommand, ...] = (
     CliCommand("query", "Query locked context with budgets, version filters, and citations", tier="core"),
     CliCommand("impact", "Report saved citations that a source change made stale or broken", tier="core"),
     CliCommand("claims", "List facts locked pages state (prices, limits, dates) and where sources disagree"),
+    CliCommand("reliance", "Index which saved outputs cite which claims and pages"),
     CliCommand("deps", "Show context dependency and lockfile status"),
     CliCommand("sources", "List bundled context source aliases"),
     CliCommand("sync", "Sync configured project sources", tier="core"),

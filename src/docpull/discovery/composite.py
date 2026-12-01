@@ -121,6 +121,10 @@ class CompositeDiscoverer:
         # Phase 1: Sitemap discovery
         logger.debug(f"Starting sitemap discovery for {start_url}")
         sitemap_count = 0
+        # Only sitemap URLs under the start URL's path count toward the crawl
+        # threshold: a site sitemap listing version roots (/3.11/, /3.12/) must
+        # not stop a crawl of /3/library/.
+        in_scope_count = 0
 
         async for url in self._sitemap.discover(start_url, max_urls=max_urls):
             if not self._seen.add(url):
@@ -129,6 +133,8 @@ class CompositeDiscoverer:
             yield url
             count += 1
             sitemap_count += 1
+            if _under_start_path(url, start_url):
+                in_scope_count += 1
 
             if max_urls is not None and count >= max_urls:
                 self.sitemap_url_count = sitemap_count
@@ -137,7 +143,7 @@ class CompositeDiscoverer:
 
         self.sitemap_url_count = sitemap_count
         logger.debug(f"Sitemap discovery yielded {sitemap_count} URLs")
-        self.complete = getattr(self._sitemap, "complete", False) and sitemap_count >= max(
+        self.complete = getattr(self._sitemap, "complete", False) and in_scope_count >= max(
             1, self._fallback_threshold
         )
 
@@ -172,7 +178,7 @@ class CompositeDiscoverer:
             logger.info(f"Discovery complete: {count} URLs (no crawler configured)")
             return
 
-        if sitemap_count >= self._fallback_threshold:
+        if in_scope_count >= self._fallback_threshold:
             logger.info(
                 f"Discovery complete: {count} URLs from sitemap "
                 f"(above threshold of {self._fallback_threshold})"
@@ -197,6 +203,19 @@ class CompositeDiscoverer:
                 break
 
         logger.info(f"Discovery complete: {count} total URLs")
+
+
+def _under_start_path(url: str, start_url: str) -> bool:
+    from urllib.parse import urlparse
+
+    start = urlparse(start_url)
+    if start_url.endswith(".xml"):
+        return True  # an explicit sitemap is the chosen URL source
+    target = urlparse(url)
+    if (target.hostname or "").removeprefix("www.") != (start.hostname or "").removeprefix("www."):
+        return False
+    base = start.path if start.path.endswith("/") else start.path.rsplit("/", 1)[0] + "/"
+    return (target.path or "/").startswith(base or "/")
 
 
 def _agent_file_found(discoverer: AgentFilesDiscoverer, suffix: str, source: str) -> bool | None:

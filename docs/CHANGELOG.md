@@ -35,6 +35,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `docpull monitor hooks` receives vendor monitor webhooks and refetches only
   the sources they name, then runs citation impact.
 - Fetch errors record `status_code` and `retry_after_seconds`.
+- `docpull reliance` indexes which saved outputs cite which claims and pages;
+  `diff --claims` names the outputs a changed claim affects.
+
+### Fixed
+
+- Discovery: sitemap URLs outside the start URL's path no longer count toward the
+  crawl-fallback threshold, so a site sitemap that only lists version roots (as on
+  docs.python.org) no longer stops the crawl of `/3/library/`.
 - Record metadata: `metadata.record` with `kind`, `publisher`, `author` and
   `first_party`, each with the rule that set it. `first_party` per source.
 

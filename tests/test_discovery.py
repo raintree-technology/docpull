@@ -438,3 +438,39 @@ class TestCompositeDiscoverer:
         assert "https://example.com/page1" in urls
         assert "https://example.com/page2" in urls
         assert crawler.discover_called
+
+
+def test_sitemap_urls_outside_the_start_path_do_not_stop_the_crawl() -> None:
+    import asyncio
+
+    from docpull.discovery.composite import CompositeDiscoverer, _under_start_path
+
+    assert _under_start_path(
+        "https://docs.python.org/3/library/os.html", "https://docs.python.org/3/library/"
+    )
+    assert not _under_start_path("https://docs.python.org/3.12/", "https://docs.python.org/3/library/")
+    assert _under_start_path("https://www.example.com/docs/a", "https://example.com/docs/index.html")
+
+    class Sitemap:
+        complete = True
+
+        async def discover(self, start_url, max_urls=None):  # type: ignore[no-untyped-def]
+            for version in range(10, 17):
+                yield f"https://docs.python.org/3.{version}/"
+
+    class Crawler:
+        async def discover(self, start_url, max_urls=None):  # type: ignore[no-untyped-def]
+            yield "https://docs.python.org/3/library/os.html"
+
+    discoverer = CompositeDiscoverer(
+        sitemap_discoverer=Sitemap(),  # type: ignore[arg-type]
+        link_crawler=Crawler(),  # type: ignore[arg-type]
+        fallback_threshold=5,
+        agent_files=False,
+    )
+
+    async def collect() -> list[str]:
+        return [url async for url in discoverer.discover("https://docs.python.org/3/library/")]
+
+    urls = asyncio.run(collect())
+    assert "https://docs.python.org/3/library/os.html" in urls

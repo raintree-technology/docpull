@@ -268,3 +268,46 @@ def test_ci_skips_claim_gates_by_default(tmp_path: Path, monkeypatch: pytest.Mon
     sync_project(root=tmp_path, run_id="run_1")
     names = {gate["name"] for gate in run_context_ci(path=tmp_path)["gates"]}
     assert not names & {"disputed_claims", "context_needs"}
+
+
+def test_reliance_index_names_outputs_affected_by_a_claim_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from docpull.project import add_source, diff_project, init_project, sync_project, update_project
+    from docpull.reliance import build_reliance
+    from tests.test_project_lifecycle import _install_site
+
+    url = "https://a.example.com/pricing"
+    pages = {url: "# Pricing\n\n## Pro\n\nPro costs $20 per month."}
+    _install_site(monkeypatch, pages)
+    init_project(name="demo", root=tmp_path)
+    add_source(url, name="alpha", root=tmp_path)
+    sync_project(root=tmp_path, run_id="run_1")
+    record = json.loads((tmp_path / ".docpull/runs/run_1/documents.jsonl").read_text().splitlines()[0])
+    start = record["content"].index("Pro costs")
+    answer = tmp_path / "answers" / "pricing.json"
+    answer.parent.mkdir()
+    answer.write_text(
+        json.dumps(
+            {
+                "citations": [
+                    {
+                        "id": "c1",
+                        "url": url,
+                        "pack_version": "run_1",
+                        "char_start": start,
+                        "char_end": start + 25,
+                    }
+                ]
+            }
+        )
+    )
+    payload = build_reliance(root=tmp_path, paths=[answer])
+    (claim_id,) = payload["claims"]
+    assert payload["claims"][claim_id][0]["file"] == "answers/pricing.json"
+
+    pages[url] = "# Pricing\n\n## Pro\n\nPro costs $25 per month."
+    update_project(root=tmp_path, run_id="run_2")
+    diff = diff_project(root=tmp_path, from_run_id="run_1", to_run_id="run_2", claims=True)["claims"]
+    assert diff["summary"]["affected_outputs"] == 1
+    assert diff["changed"][0]["relied_on_by"][0]["citation"] == "c1"

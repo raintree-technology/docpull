@@ -84,6 +84,19 @@ passage states still holds with the same value, a rewording is `reworded`
 different value, the citation is `contradicted` (rule `claims.value_changed`).
 Passages with no claims keep the lexical verdict. `--no-values` turns this off.
 
+## Reliance
+
+`docpull reliance` reads the files in `ci.citations` (plus any paths you pass),
+maps every citation to the claims inside its span, and writes
+`.docpull/reliance.json`. With it in place, `docpull diff --claims` lists the
+outputs that rely on each changed or removed claim (`relied_on_by`) and counts
+them in `summary.affected_outputs`.
+
+```bash
+docpull reliance answers/*.json
+docpull reliance --claim clm_…       # which outputs rely on this fact
+```
+
 ## Agreement
 
 `docpull claims --agreement` groups claims about the same entity, attribute and
