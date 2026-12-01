@@ -57,6 +57,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   accepted answers, paper identifiers, dataset shape. Transcript claims keep the
   segment time. Blog and news hosts are classed as articles, `/products/` pages
   as products.
+- `docpull export --format apm-skill` writes a pack as an APM package: a skill
+  bundle with `apm.yml`, ASCII-only frontmatter, installable with `apm install`.
 - `docpull skills install` writes DocPull's agent skill for Claude Code
   (`.claude/skills`), Codex (`.agents/skills`) and Cursor (`.cursor/rules`);
   the plugins ship it too.

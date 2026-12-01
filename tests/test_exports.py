@@ -288,3 +288,31 @@ def test_cursor_rule_export_accepts_output_directory(tmp_path: Path) -> None:
     assert result.output_path == output.resolve()
     assert output.exists()
     assert output.with_suffix(".references").joinpath("documents.ndjson").exists()
+
+
+def test_apm_skill_export_is_an_installable_hybrid_package(tmp_path: Path) -> None:
+    pack = tmp_path / "pack"
+    write_context_pack(
+        pack,
+        records=[
+            {
+                "document_id": "doc_cafe",
+                "url": "https://cafe.example/menu",
+                "title": "Café menü ✓",
+                "content": "Espresso is $3.",
+                "content_hash": "hash_cafe",
+            }
+        ],
+    )
+    output = tmp_path / "packages" / "cafe-menu"
+    result = export_pack(pack, format="apm-skill", output=output)
+
+    assert {path.name for path in result.artifacts} == {"SKILL.md", "references", "apm.yml"}
+    manifest = (output / "apm.yml").read_text(encoding="utf-8")
+    assert manifest.startswith('name: cafe-menu\nversion: "')
+    assert "type: skill" in manifest and manifest.isascii()
+    skill = (output / "SKILL.md").read_text(encoding="utf-8")
+    frontmatter = skill.split("---\n")[1]
+    # APM: frontmatter name matches the folder, and every value is ASCII.
+    assert "name: cafe-menu\n" in frontmatter and frontmatter.isascii()
+    assert (output / "references" / "corpus.manifest.json").exists()

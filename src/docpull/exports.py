@@ -125,6 +125,8 @@ class AgentSkillExporter:
             return self._export_skill(pack, output_path, agent="codex")
         if self.format_name == "claude-skill":
             return self._export_skill(pack, output_path, agent="claude")
+        if self.format_name == "apm-skill":
+            return self._export_apm_skill(pack, output_path)
         if self.format_name == "cursor-rules":
             return self._export_cursor_rule(pack, output_path)
         raise ExportError(f"Unsupported agent export format: {self.format_name}")
@@ -144,6 +146,37 @@ class AgentSkillExporter:
         artifacts = [output_dir / "SKILL.md", output_dir / "references"]
         if agent == "codex":
             artifacts.append(output_dir / "agents" / "openai.yaml")
+        return ExportResult(
+            format=self.format_name,
+            output_path=output_dir,
+            record_count=len(pack.documents),
+            artifacts=tuple(artifact.resolve() for artifact in artifacts),
+        )
+
+    def _export_apm_skill(self, pack: LocalPack, output_dir: Path) -> ExportResult:
+        """A skill bundle plus ``apm.yml``: an APM HYBRID package (``apm install ./dir``)."""
+        _ensure_not_nested(pack.pack_dir, output_dir)
+        skill_name = _derive_skill_name(output_dir, self._skill_name)
+        description = _ascii(self._description or _derive_description(pack, skill_name))
+        export_agent_skill(
+            skill_name=skill_name,
+            description=description,
+            skill_root_dir=output_dir,
+            references_dir=pack.pack_dir,
+            agents=["claude"],
+            title=_ascii(_first_title(pack) or "") or None,
+            install_targets=False,
+        )
+        tagline = _yaml_scalar(_ascii(description), 80)
+        (output_dir / "apm.yml").write_text(
+            f"name: {skill_name}\n"
+            f'version: "{_apm_version(pack)}"\n'
+            f'description: "{tagline}"\n'
+            "type: skill\n"
+            "keywords: [docpull, web-context]\n",
+            encoding="utf-8",
+        )
+        artifacts = [output_dir / "SKILL.md", output_dir / "references", output_dir / "apm.yml"]
         return ExportResult(
             format=self.format_name,
             output_path=output_dir,
@@ -608,6 +641,32 @@ def _derive_description(pack: LocalPack, skill_name: str) -> str:
     if first:
         return f"Use the local DocPull pack for {first}."
     return f"Use the local DocPull pack for {skill_name}."
+
+
+def _ascii(text: str) -> str:
+    """APM requires ASCII-only frontmatter values."""
+    import unicodedata
+
+    folded = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    return " ".join(folded.split())
+
+
+def _yaml_scalar(text: str, max_length: int) -> str:
+    if len(text) > max_length:
+        text = text[: max_length - 3].rstrip() + "..."
+    return text.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _apm_version(pack: LocalPack) -> str:
+    """SemVer from the pack's generation date (``2026.11.30``), else ``0.1.0``."""
+    import re
+
+    stamp = str(pack.manifest.get("generated_at") or "")
+    found = re.match(r"(\d{4})-(\d{2})-(\d{2})", stamp)
+    if not found:
+        return "0.1.0"
+    year, month, day = (int(part) for part in found.groups())
+    return f"{year}.{month}.{day}"
 
 
 def _first_title(pack: LocalPack) -> str | None:

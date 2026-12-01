@@ -37,6 +37,7 @@ docpull pack prepare packs/example --eval-grade
 docpull pack validate packs/example --level eval
 docpull export packs/example --format openai-vector-jsonl --output exports/example.jsonl
 docpull export packs/example --format cursor-rules --output .cursor/rules --skill-name example
+docpull export packs/example --format apm-skill --output packages/example   # then: apm install ./packages/example
 docpull ci packs/example --prepare
 ```
 

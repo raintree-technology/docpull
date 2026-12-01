@@ -11,6 +11,7 @@ JSONL_FORMATS = {
 AGENT_FORMATS = {
     "codex-skill",
     "claude-skill",
+    "apm-skill",
     "cursor-rules",
 }
 TABLE_FORMATS = {
