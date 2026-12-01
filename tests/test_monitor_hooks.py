@@ -59,3 +59,21 @@ async def test_server_requires_token(tmp_path: Path, monkeypatch: pytest.MonkeyP
 def test_short_token_is_rejected(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="16"):
         create_app(tmp_path, "short")
+
+
+def test_alert_only_when_citations_break() -> None:
+    from docpull.monitor_hooks import alert_text, send_alert
+
+    quiet = {"status": "success", "vendor": "exa", "sources": ["beta"], "impact": {"valid": 3, "stale": 0}}
+    assert alert_text(quiet) is None
+    broken = {**quiet, "urls": ["https://b.example.com/docs"], "impact": {"stale": 2, "contradicted": 1}}
+    text = alert_text(broken)
+    assert text is not None and "2 stale, 1 contradicted" in text and "beta" in text
+    assert alert_text({"status": "error", "vendor": "exa", "error": "boom"}) is not None
+    sent: list[dict[str, str]] = []
+    result = send_alert(
+        "https://hooks.example.com/x", broken, post=lambda url, body: sent.append(body) or 200
+    )
+    assert result == {"status": "sent", "http_status": 200}
+    assert sent[0]["text"] == text
+    assert send_alert("https://hooks.example.com/x", quiet, post=lambda *a: 500) is None

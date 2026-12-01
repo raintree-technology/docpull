@@ -124,6 +124,11 @@ def create_monitor_parser() -> argparse.ArgumentParser:
         default="DOCPULL_HOOK_TOKEN",
         help="Environment variable holding the shared token (16+ characters)",
     )
+    hooks.add_argument(
+        "--alert-webhook-env",
+        default="DOCPULL_ALERT_WEBHOOK",
+        help="Environment variable holding a Slack or JSON webhook URL; alerts when citations break",
+    )
     snippet = subparsers.add_parser("scheduler-snippet", help="Generate local scheduler examples")
     snippet.add_argument("name")
     snippet.add_argument(
@@ -149,8 +154,13 @@ def run_monitor_cli(argv: list[str] | None = None) -> int:
             token = os.environ.get(args.token_env, "")
             if len(token) < 16:
                 raise MonitorError(f"set {args.token_env} to a shared token of 16+ characters")
+            alert_url = os.environ.get(args.alert_webhook_env, "").strip() or None
+            if alert_url:
+                _validate_slack_webhook(alert_url, flag=args.alert_webhook_env)
             console.print(f"Listening on http://{args.host}:{args.port}/hooks/<token>")
-            serve(args.project.resolve(), token=token, host=args.host, port=args.port)
+            if alert_url:
+                console.print(f"Alerts go to the webhook in ${args.alert_webhook_env}")
+            serve(args.project.resolve(), token=token, host=args.host, port=args.port, alert_url=alert_url)
             return 0
         if args.command == "init":
             payload = init_monitor(

@@ -170,6 +170,11 @@ refetches only those (`docpull update <names>`), and runs citation impact for
 `ci.citations`. Each request is logged to `.docpull/hooks.jsonl`. It binds to
 127.0.0.1; expose it through your own HTTPS proxy or tunnel.
 
+Set `DOCPULL_ALERT_WEBHOOK` to a Slack incoming webhook (or any HTTPS endpoint
+that accepts `{"text": ...}`) to get a message when a change leaves saved
+citations stale, contradicted or broken, or when the refetch fails. Changes that
+keep every citation valid send nothing.
+
 ## Social sources (opt-in)
 
 A post and its direct replies, through each network's own API. Nothing social

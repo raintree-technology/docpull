@@ -114,7 +114,42 @@ def handle_hook(root: Path, payload: Any, *, vendor: str = "generic", sync: bool
     return report
 
 
-def create_app(root: Path, token: str, *, log_path: Path | None = None) -> Any:
+ALERT_STATUSES = ("stale", "contradicted", "broken")
+
+
+def alert_text(report: dict[str, Any]) -> str | None:
+    """One Slack-style message when a hook broke citations or failed; else None."""
+    impact = report.get("impact") or {}
+    bad = {status: int(impact.get(status) or 0) for status in ALERT_STATUSES}
+    if report.get("status") == "error":
+        return f"DocPull: refetch after a {report.get('vendor')} change failed: {report.get('error')}"
+    if not any(bad.values()):
+        return None
+    counts = ", ".join(f"{count} {status}" for status, count in bad.items() if count)
+    sources = ", ".join(report.get("sources") or [])
+    lines = [f"DocPull: a {report.get('vendor')} change to {sources} affected saved citations: {counts}."]
+    lines += [f"- {url}" for url in (report.get("urls") or [])[:5]]
+    lines.append("Run `docpull impact` in the project for the passages.")
+    return "\n".join(lines)
+
+
+def send_alert(url: str, report: dict[str, Any], *, post: Any = None) -> dict[str, Any] | None:
+    """POST ``{"text": ...}`` (Slack, or any JSON webhook). The URL is a secret: never logged."""
+    import urllib.error
+
+    from .monitor import _post_json
+
+    text = alert_text(report)
+    if text is None:
+        return None
+    try:
+        status = (post or _post_json)(url, {"text": text})
+    except (urllib.error.URLError, OSError, ValueError) as err:
+        return {"status": "error", "error": type(err).__name__}
+    return {"status": "sent" if 200 <= int(status) < 300 else "error", "http_status": int(status)}
+
+
+def create_app(root: Path, token: str, *, log_path: Path | None = None, alert_url: str | None = None) -> Any:
     from aiohttp import web
 
     if len(token) < 16:
@@ -143,6 +178,10 @@ def create_app(root: Path, token: str, *, log_path: Path | None = None) -> Any:
         import asyncio
 
         report = await asyncio.to_thread(handle_hook, root, payload, vendor=vendor)
+        if alert_url:
+            alert = await asyncio.to_thread(send_alert, alert_url, report)
+            if alert is not None:
+                report["alert"] = alert
         if log_path is not None:
             log_path.parent.mkdir(parents=True, exist_ok=True)
             with log_path.open("a", encoding="utf-8") as handle:
@@ -163,13 +202,16 @@ def _guess_vendor(request: Any) -> str:
     return "generic"
 
 
-def serve(root: Path, *, token: str, host: str = "127.0.0.1", port: int = 8787) -> None:
+def serve(
+    root: Path, *, token: str, host: str = "127.0.0.1", port: int = 8787, alert_url: str | None = None
+) -> None:
     from aiohttp import web
 
     if host not in {"127.0.0.1", "localhost", "::1"} and not urlparse(f"http://{host}").hostname:
         raise ValueError(f"invalid host: {host}")
     log_path = Path(root) / ".docpull" / "hooks.jsonl"
-    web.run_app(create_app(root, token, log_path=log_path), host=host, port=port, print=None)
+    app = create_app(root, token, log_path=log_path, alert_url=alert_url)
+    web.run_app(app, host=host, port=port, print=None)
 
 
-__all__ = ["create_app", "handle_hook", "payload_urls", "serve"]
+__all__ = ["alert_text", "create_app", "handle_hook", "payload_urls", "send_alert", "serve"]

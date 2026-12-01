@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `docpull monitor hooks` posts to `DOCPULL_ALERT_WEBHOOK` (Slack or any JSON
+  webhook) when a vendor change breaks saved citations.
 - `docpull-bench stale-citations-wayback` checks citations against real Internet
   Archive page histories. On 12 pages (January vs October 2025), DocPull flagged
   49% of 218 cited passages at an estimated 68% precision and 94% recall; page
