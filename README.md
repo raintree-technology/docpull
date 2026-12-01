@@ -79,9 +79,12 @@ recipe: source URLs, pinned pages, and content hashes, never content. DocPull
 fetches the pages on your machine and reports which still match:
 
 ```bash
-export DOCPULL_REGISTRY_PUBLIC_KEY=k2wv0zPUlj88D66zXXQD86Knnt66MoJN2ztFitdDg00=
 docpull add stripe@latest
 ```
+
+With `docpull[provenance]` installed, DocPull checks the registry index against
+the built-in signing key and refuses an index that does not verify. On 6.11, set
+`DOCPULL_REGISTRY_PUBLIC_KEY=k2wv0zPUlj88D66zXXQD86Knnt66MoJN2ztFitdDg00=` instead.
 
 Packs rebuild daily from [`registry/catalog.yaml`](registry/catalog.yaml); a new
 version appears only when the pages changed.

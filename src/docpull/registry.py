@@ -10,6 +10,8 @@ index and the installed recipe is pinned to the exact version chosen. A registry
 an HTTPS base URL or a local directory (for example a git checkout of a registry
 repository). When ``DOCPULL_REGISTRY_PUBLIC_KEY`` is set, ``index.json`` must carry
 a valid Ed25519 signature in ``index.json.sig``; the recipe sha256 chain does the rest.
+The default registry is verified against the embedded ``DEFAULT_REGISTRY_PUBLIC_KEY``
+whenever ``cryptography`` is installed (``docpull[provenance]``).
 """
 
 from __future__ import annotations
@@ -48,6 +50,8 @@ SCHEMA_VERSION = 1
 REGISTRY_URL_ENV = "DOCPULL_REGISTRY_URL"
 REGISTRY_PUBLIC_KEY_ENV = "DOCPULL_REGISTRY_PUBLIC_KEY"
 DEFAULT_REGISTRY_URL = "https://raw.githubusercontent.com/raintree-technology/docpull-registry/main/"
+# Ed25519 key that signs the default registry's index.json (public half only).
+DEFAULT_REGISTRY_PUBLIC_KEY = "k2wv0zPUlj88D66zXXQD86Knnt66MoJN2ztFitdDg00="  # gitleaks:allow (public key)
 MAX_INDEX_BYTES = 1_000_000
 # About 110 bytes per page, so 10 MB covers roughly 90,000 pages.
 MAX_RECIPE_BYTES = 10_000_000
@@ -208,6 +212,14 @@ async def _read_optional_registry_file(base: str, relative: str, limit: int) -> 
     return await _read_registry_file(base, relative, limit)
 
 
+def _crypto_available() -> bool:
+    try:
+        import cryptography.hazmat.primitives.asymmetric.ed25519  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
 def _load_public_key(text: str) -> Any:
     try:
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -280,6 +292,8 @@ async def fetch_recipe(ref: str, base_url: str | None = None) -> Recipe:
     base = base_url or registry_url()
     index_bytes = await _read_registry_file(base, "index.json", MAX_INDEX_BYTES)
     public_key = os.environ.get(REGISTRY_PUBLIC_KEY_ENV)
+    if not public_key and base.rstrip("/") == DEFAULT_REGISTRY_URL.rstrip("/") and _crypto_available():
+        public_key = DEFAULT_REGISTRY_PUBLIC_KEY
     if public_key:
         signature = await _read_optional_registry_file(base, "index.json.sig", 4096)
         verify_index_signature(index_bytes, signature, public_key)

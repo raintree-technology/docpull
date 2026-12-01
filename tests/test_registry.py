@@ -265,3 +265,23 @@ def test_signed_index_is_required_when_a_key_is_configured(
     )
     with pytest.raises(RegistryError, match="does not verify"):
         asyncio.run(fetch_recipe("alpha-docs@1.0.0", str(root)))
+
+
+def test_default_registry_is_verified_with_the_embedded_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    from docpull import registry
+
+    monkeypatch.delenv("DOCPULL_REGISTRY_PUBLIC_KEY", raising=False)
+    monkeypatch.delenv("DOCPULL_REGISTRY_URL", raising=False)
+
+    async def read(base: str, relative: str, limit: int) -> bytes:
+        return b'{"schema_version": 1, "packs": {}}'
+
+    async def unsigned(base: str, relative: str, limit: int) -> None:
+        return None
+
+    monkeypatch.setattr(registry, "_read_registry_file", read)
+    monkeypatch.setattr(registry, "_read_optional_registry_file", unsigned)
+    with pytest.raises(registry.RegistryError, match="signature|unsigned|sig"):
+        asyncio.run(registry.fetch_recipe("stripe@latest"))

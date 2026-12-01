@@ -38,6 +38,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `docpull reliance` indexes which saved outputs cite which claims and pages;
   `diff --claims` names the outputs a changed claim affects.
 
+- The default registry is verified against a built-in public key whenever
+  `cryptography` is installed; `DOCPULL_REGISTRY_PUBLIC_KEY` is no longer needed.
+
 ### Fixed
 
 - Discovery: sitemap URLs outside the start URL's path no longer count toward the
