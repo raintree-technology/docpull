@@ -120,6 +120,42 @@ async def async_build_repo_pack(
 
 def repo_items_from_github(source: str, *, max_items: int = 30) -> tuple[list[TypedPackItem], dict[str, Any]]:
     owner, repo, ref = _parse_github_source(source)
+    constraint: str | None = None
+    # Only operator-led refs are ranges: ``2.x`` or ``release-1.x`` stay branch names.
+    if ref and (ref[0] in "^~<>=" or "||" in ref):
+        constraint, ref = ref, _resolve_tag_constraint(owner, repo, ref)
+    items, metadata = _repo_items_with_fallback(owner, repo, ref, max_items=max_items)
+    if constraint:
+        metadata["version_constraint"] = constraint
+    return items, metadata
+
+
+def _resolve_tag_constraint(owner: str, repo: str, constraint: str) -> str:
+    """Pick the highest release tag matching ``constraint`` (``^2``, ``>=1.4,<2``, ...)."""
+    from ..versions import VersionConstraintError, best_match
+
+    refs = _read_git_upload_pack_refs(
+        f"https://github.com/{owner}/{repo}.git/info/refs?service=git-upload-pack"
+    )
+    tags = sorted(
+        {
+            name.removeprefix("refs/tags/").removesuffix("^{}")
+            for name in refs["refs"]
+            if name.startswith("refs/tags/")
+        }
+    )
+    try:
+        chosen = best_match(constraint, tags)
+    except VersionConstraintError as err:
+        raise ContextPackError(f"Invalid tag range for {owner}/{repo}: {err}") from err
+    if chosen is None:
+        raise ContextPackError(f"No tag of {owner}/{repo} matches {constraint!r}")
+    return chosen
+
+
+def _repo_items_with_fallback(
+    owner: str, repo: str, ref: str | None, *, max_items: int
+) -> tuple[list[TypedPackItem], dict[str, Any]]:
     try:
         return _repo_items_from_github_api(owner, repo, ref, max_items=max_items)
     except (ContextPackError, ValueError) as err:

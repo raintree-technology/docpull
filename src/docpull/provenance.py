@@ -18,6 +18,7 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ._fileutil import file_sha256 as _sha256_file
 from .time_utils import utc_now_iso
 
 if TYPE_CHECKING:
@@ -34,8 +35,6 @@ DSSE_PAYLOAD_TYPE = "application/vnd.docpull.pack-digests+json"
 SIGNING_KEY_ENV = "DOCPULL_SIGNING_KEY"
 SIGNING_PUB_ENV = "DOCPULL_SIGNING_PUB"
 PROVENANCE_INSTALL_HINT = "pip install 'docpull[provenance]'"
-
-_READ_CHUNK_BYTES = 1024 * 1024
 
 
 class ProvenanceError(RuntimeError):
@@ -244,14 +243,6 @@ def _file_entries(pack_dir: Path) -> list[dict[str, Any]]:
         entries.append({"path": relative, "sha256": _sha256_file(path), "size": path.stat().st_size})
     entries.sort(key=lambda entry: str(entry["path"]))
     return entries
-
-
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(_READ_CHUNK_BYTES), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _root_hash(files: list[dict[str, Any]]) -> str:

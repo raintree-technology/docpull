@@ -253,6 +253,8 @@ def test_run_fetcher_populates_dense_config_options(tmp_path, monkeypatch):
             "0.5",
             "--adaptive-rate-limit",
             "--no-streaming-discovery",
+            "--no-agent-files",
+            "--no-soft-404",
             "--include-path",
             "/docs/*",
             "--exclude-path",
@@ -307,6 +309,8 @@ def test_run_fetcher_populates_dense_config_options(tmp_path, monkeypatch):
     assert config.crawl.rate_limit == 0.5
     assert config.crawl.adaptive_rate_limit is True
     assert config.crawl.streaming_discovery is False
+    assert config.crawl.agent_files is False
+    assert config.crawl.soft_404 is False
     assert config.crawl.include_paths == ["/docs/*"]
     assert config.crawl.exclude_paths == ["/admin/*"]
     assert config.content_filter.streaming_dedup is True

@@ -117,6 +117,20 @@ class CrawlConfig(BaseModel):
             "Set False to fall back to discover-all-then-fetch."
         ),
     )
+    agent_files: bool = Field(
+        True,
+        description=(
+            "Also seed discovery from the site's /llms.txt and /.well-known/ai-catalog.json "
+            "(same host, filters, robots and URL guards as sitemaps; missing files are ignored)"
+        ),
+    )
+    soft_404: bool = Field(
+        True,
+        description=(
+            "Probe each crawled host once with a random path (after a robots check) and skip "
+            "200 pages that look like its not-found page"
+        ),
+    )
 
     model_config = {"extra": "forbid"}
 

@@ -11,7 +11,9 @@ from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup
 
+from .._jsonutil import first_string as _first_text
 from ..policy import PolicyConfig
+from ..time_utils import utc_now_iso as _generated_at
 from .common import (
     CONTEXT_PACK_SCHEMA_VERSION,
     AssetRef,
@@ -627,13 +629,6 @@ def _meta_content(soup: BeautifulSoup, *names: str) -> str | None:
     return None
 
 
-def _first_text(*values: Any) -> str | None:
-    for value in values:
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    return None
-
-
 def _brand_markdown(profile: dict[str, Any], pages: list[PageSnapshot]) -> str:
     lines = [
         f"# {profile.get('name') or profile.get('domain')}",
@@ -669,9 +664,3 @@ def _brand_markdown(profile: dict[str, Any], pages: list[PageSnapshot]) -> str:
     for index, page in enumerate(pages, start=1):
         lines.append(f"- [S{index}] [{quote_markdown(page.title or page.url)}]({page.url})")
     return "\n".join(lines)
-
-
-def _generated_at() -> str:
-    from ..time_utils import utc_now_iso
-
-    return utc_now_iso()

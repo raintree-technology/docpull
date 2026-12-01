@@ -1,0 +1,384 @@
+{"url": "https://docs.python.org/3/library/os.html", "html_meta": null, "expected": "3", "note": "python major tree"}
+{"url": "https://docs.python.org/3.12/library/asyncio-task.html", "html_meta": null, "expected": "3.12", "note": "python minor tree"}
+{"url": "https://docs.python.org/2.7/library/urllib2.html", "html_meta": null, "expected": "2.7", "note": "python legacy tree"}
+{"url": "https://docs.python.org/3.13/whatsnew/3.13.html", "html_meta": null, "expected": "3.13", "note": "python whatsnew under versioned tree"}
+{"url": "https://docs.python.org/ja/3/library/os.html", "html_meta": null, "expected": "3", "note": "python translated tree"}
+{"url": "https://docs.python.org/zh-cn/3.12/tutorial/index.html", "html_meta": null, "expected": "3.12", "note": "python zh-cn tree"}
+{"url": "https://docs.python.org/fr/3.11/reference/datamodel.html", "html_meta": null, "expected": "3.11", "note": "python fr tree"}
+{"url": "https://docs.python.org/3/library/2to3.html", "html_meta": null, "expected": "3", "note": "digit inside a page name"}
+{"url": "https://docs.python.org/dev/library/os.html", "html_meta": null, "expected": null, "note": "dev alias"}
+{"url": "https://peps.python.org/pep-0008/", "html_meta": null, "expected": null, "note": "PEP number is not a version"}
+{"url": "https://peps.python.org/pep-0719/", "html_meta": null, "expected": null, "note": "release schedule PEP"}
+{"url": "https://pip.pypa.io/en/stable/cli/pip_install/", "html_meta": null, "expected": null, "note": "stable alias"}
+{"url": "https://setuptools.pypa.io/en/latest/userguide/quickstart.html", "html_meta": null, "expected": null, "note": "latest alias"}
+{"url": "https://packaging.python.org/en/latest/tutorials/packaging-projects/", "html_meta": null, "expected": null, "note": "latest alias"}
+{"url": "https://pypi.org/project/requests/2.31.0/", "html_meta": null, "expected": "2.31.0", "note": "PyPI release page"}
+{"url": "https://pypi.org/project/requests/", "html_meta": null, "expected": null, "note": "PyPI project page"}
+{"url": "https://bugs.python.org/issue12345", "html_meta": null, "expected": null, "note": "issue id"}
+{"url": "https://github.com/python/cpython/issues/112345", "html_meta": null, "expected": null, "note": "issue number"}
+{"url": "https://github.com/python/cpython/tree/3.12/Doc", "html_meta": null, "expected": "3.12", "note": "branch name in a repo tree"}
+{"url": "https://nodejs.org/api/fs.html", "html_meta": null, "expected": null, "note": "node current api"}
+{"url": "https://nodejs.org/docs/v18.17.0/api/fs.html", "html_meta": null, "expected": "18.17.0", "note": "node pinned release docs"}
+{"url": "https://nodejs.org/docs/v20.11.1/api/http.html", "html_meta": null, "expected": "20.11.1", "note": "node pinned release docs"}
+{"url": "https://nodejs.org/docs/latest-v20.x/api/fs.html", "html_meta": null, "expected": "20.x", "note": "latest of a release line"}
+{"url": "https://nodejs.org/dist/latest-v18.x/docs/api/", "html_meta": null, "expected": "18.x", "note": "latest of a release line under dist"}
+{"url": "https://nodejs.org/en/blog/release/v20.11.0", "html_meta": null, "expected": null, "note": "release announcement"}
+{"url": "https://nodejs.org/en/blog/vulnerability/february-2024-security-releases", "html_meta": null, "expected": null, "note": "blog post"}
+{"url": "https://github.com/nodejs/node/issues/51234", "html_meta": null, "expected": null, "note": "issue number"}
+{"url": "https://www.npmjs.com/package/react/v/18.2.0", "html_meta": null, "expected": "18.2.0", "note": "npm version page"}
+{"url": "https://www.npmjs.com/package/@types/node", "html_meta": null, "expected": null, "note": "scoped package without version"}
+{"url": "https://unpkg.com/react@18.2.0/umd/react.development.js", "html_meta": null, "expected": "18.2.0", "note": "unpkg pinned file"}
+{"url": "https://cdn.jsdelivr.net/npm/vue@3.4.21/dist/vue.global.js", "html_meta": null, "expected": "3.4.21", "note": "jsdelivr pinned file"}
+{"url": "https://unpkg.com/@babel/core@7.24.0/package.json", "html_meta": null, "expected": "7.24.0", "note": "scoped package pinned"}
+{"url": "https://docs.djangoproject.com/en/5.0/topics/db/models/", "html_meta": null, "expected": "5.0", "note": "django versioned"}
+{"url": "https://docs.djangoproject.com/en/4.2/ref/settings/", "html_meta": null, "expected": "4.2", "note": "django LTS"}
+{"url": "https://docs.djangoproject.com/fr/5.0/intro/tutorial01/", "html_meta": null, "expected": "5.0", "note": "django french"}
+{"url": "https://docs.djangoproject.com/en/dev/ref/models/fields/", "html_meta": null, "expected": null, "note": "dev alias"}
+{"url": "https://docs.djangoproject.com/en/stable/", "html_meta": null, "expected": null, "note": "stable alias"}
+{"url": "https://www.djangoproject.com/weblog/2024/apr/03/django-50-released/", "html_meta": null, "expected": null, "note": "dated blog"}
+{"url": "https://code.djangoproject.com/ticket/35012", "html_meta": null, "expected": null, "note": "ticket number"}
+{"url": "https://www.django-rest-framework.org/api-guide/views/", "html_meta": null, "expected": null, "note": "unversioned docs"}
+{"url": "https://flask.palletsprojects.com/en/3.0.x/quickstart/", "html_meta": null, "expected": "3.0.x", "note": "pallets x series"}
+{"url": "https://flask.palletsprojects.com/en/2.3.x/api/", "html_meta": null, "expected": "2.3.x", "note": "pallets x series"}
+{"url": "https://jinja.palletsprojects.com/en/3.1.x/templates/", "html_meta": null, "expected": "3.1.x", "note": "pallets x series"}
+{"url": "https://click.palletsprojects.com/en/8.1.x/options/", "html_meta": null, "expected": "8.1.x", "note": "pallets x series"}
+{"url": "https://docs.sqlalchemy.org/en/20/orm/quickstart.html", "html_meta": null, "expected": "20", "note": "sqlalchemy compact version"}
+{"url": "https://docs.sqlalchemy.org/en/14/core/engines.html", "html_meta": null, "expected": "14", "note": "sqlalchemy compact version"}
+{"url": "https://requests.readthedocs.io/en/latest/user/quickstart/", "html_meta": null, "expected": null, "note": "latest alias"}
+{"url": "https://requests.readthedocs.io/en/v2.31.0/user/advanced/", "html_meta": null, "expected": "2.31.0", "note": "RTD tag build"}
+{"url": "https://celery.readthedocs.io/en/v5.3.6/userguide/tasks.html", "html_meta": null, "expected": "5.3.6", "note": "RTD tag build"}
+{"url": "https://docs.celeryq.dev/en/stable/getting-started/introduction.html", "html_meta": null, "expected": null, "note": "stable alias"}
+{"url": "https://www.sphinx-doc.org/en/master/usage/configuration.html", "html_meta": null, "expected": null, "note": "master alias"}
+{"url": "https://docs.pytest.org/en/7.4.x/how-to/fixtures.html", "html_meta": null, "expected": "7.4.x", "note": "pytest x series"}
+{"url": "https://docs.pytest.org/en/6.2.x/reference.html", "html_meta": null, "expected": "6.2.x", "note": "pytest x series"}
+{"url": "https://docs.pytest.org/en/stable/how-to/fixtures.html", "html_meta": null, "expected": null, "note": "stable alias"}
+{"url": "https://docs.pydantic.dev/2.6/concepts/models/", "html_meta": null, "expected": "2.6", "note": "docs host first segment"}
+{"url": "https://docs.pydantic.dev/1.10/usage/models/", "html_meta": null, "expected": "1.10", "note": "docs host first segment"}
+{"url": "https://docs.pydantic.dev/latest/concepts/models/", "html_meta": null, "expected": null, "note": "latest alias"}
+{"url": "https://fastapi.tiangolo.com/tutorial/first-steps/", "html_meta": null, "expected": null, "note": "unversioned docs"}
+{"url": "https://python-poetry.org/docs/1.8/cli/", "html_meta": null, "expected": "1.8", "note": "poetry versioned"}
+{"url": "https://python-poetry.org/docs/cli/", "html_meta": null, "expected": null, "note": "poetry current"}
+{"url": "https://docs.astral.sh/uv/concepts/projects/", "html_meta": null, "expected": null, "note": "unversioned docs"}
+{"url": "https://docs.astral.sh/ruff/rules/", "html_meta": null, "expected": null, "note": "unversioned docs"}
+{"url": "https://www.tornadoweb.org/en/stable/web.html", "html_meta": null, "expected": null, "note": "stable alias"}
+{"url": "https://numpy.org/doc/stable/reference/index.html", "html_meta": null, "expected": null, "note": "stable alias"}
+{"url": "https://numpy.org/doc/1.26/reference/index.html", "html_meta": null, "expected": "1.26", "note": "numpy versioned"}
+{"url": "https://numpy.org/doc/2.0/user/absolute_beginners.html", "html_meta": null, "expected": "2.0", "note": "numpy versioned"}
+{"url": "https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.html", "html_meta": null, "expected": null, "note": "unversioned docs"}
+{"url": "https://pandas.pydata.org/pandas-docs/version/1.5/user_guide/index.html", "html_meta": null, "expected": "1.5", "note": "pandas archive"}
+{"url": "https://pandas.pydata.org/pandas-docs/stable/", "html_meta": null, "expected": null, "note": "stable alias"}
+{"url": "https://matplotlib.org/3.8.0/api/pyplot_summary.html", "html_meta": null, "expected": "3.8.0", "note": "version first on non-docs host"}
+{"url": "https://matplotlib.org/stable/api/pyplot_summary.html", "html_meta": null, "expected": null, "note": "stable alias"}
+{"url": "https://scikit-learn.org/1.4/modules/clustering.html", "html_meta": null, "expected": "1.4", "note": "version first on non-docs host"}
+{"url": "https://scikit-learn.org/stable/modules/clustering.html", "html_meta": null, "expected": null, "note": "stable alias"}
+{"url": "https://docs.scipy.org/doc/scipy/reference/optimize.html", "html_meta": null, "expected": null, "note": "unversioned"}
+{"url": "https://docs.scipy.org/doc/scipy-1.12.0/reference/optimize.html", "html_meta": null, "expected": "1.12.0", "note": "version glued to name"}
+{"url": "https://www.tensorflow.org/versions/r2.15/api_docs/python/tf", "html_meta": null, "expected": "2.15", "note": "r-prefixed release"}
+{"url": "https://www.tensorflow.org/api_docs/python/tf/keras", "html_meta": null, "expected": null, "note": "unversioned"}
+{"url": "https://pytorch.org/docs/2.2/nn.html", "html_meta": null, "expected": "2.2", "note": "pytorch versioned"}
+{"url": "https://pytorch.org/docs/stable/nn.html", "html_meta": null, "expected": null, "note": "stable alias"}
+{"url": "https://keras.io/api/layers/", "html_meta": null, "expected": null, "note": "unversioned"}
+{"url": "https://huggingface.co/docs/transformers/v4.38.0/en/index", "html_meta": null, "expected": "4.38.0", "note": "hf versioned"}
+{"url": "https://huggingface.co/docs/transformers/index", "html_meta": null, "expected": null, "note": "hf current"}
+{"url": "https://huggingface.co/docs/transformers/main/en/index", "html_meta": null, "expected": null, "note": "main alias"}
+{"url": "https://python.langchain.com/v0.2/docs/introduction/", "html_meta": null, "expected": "0.2", "note": "langchain versioned"}
+{"url": "https://python.langchain.com/docs/introduction/", "html_meta": null, "expected": null, "note": "langchain current"}
+{"url": "https://kubernetes.io/docs/concepts/workloads/pods/", "html_meta": null, "expected": null, "note": "k8s current"}
+{"url": "https://kubernetes.io/ja/docs/concepts/overview/", "html_meta": null, "expected": null, "note": "k8s translated"}
+{"url": "https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.30/", "html_meta": null, "expected": "1.30", "note": "k8s generated api"}
+{"url": "https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.29/#pod-v1-core", "html_meta": null, "expected": "1.29", "note": "fragment ignored"}
+{"url": "https://kubernetes.io/docs/reference/kubernetes-api/workload-resources/pod-v1/", "html_meta": null, "expected": null, "note": "api group version in a name"}
+{"url": "https://v1-29.docs.kubernetes.io/docs/concepts/", "html_meta": null, "expected": "1.29", "note": "version in the host"}
+{"url": "https://kubernetes.io/blog/2024/04/17/kubernetes-v1-30-release/", "html_meta": null, "expected": null, "note": "dated release blog"}
+{"url": "https://github.com/kubernetes/kubernetes/blob/v1.29.0/CHANGELOG/CHANGELOG-1.29.md", "html_meta": null, "expected": "1.29.0", "note": "changelog file inside a tagged tree"}
+{"url": "https://istio.io/v1.20/docs/setup/getting-started/", "html_meta": null, "expected": "1.20", "note": "istio archive"}
+{"url": "https://istio.io/latest/docs/setup/getting-started/", "html_meta": null, "expected": null, "note": "latest alias"}
+{"url": "https://helm.sh/docs/intro/quickstart/", "html_meta": null, "expected": null, "note": "unversioned"}
+{"url": "https://v2.helm.sh/docs/using_helm/", "html_meta": null, "expected": "2", "note": "version in the host"}
+{"url": "https://www.envoyproxy.io/docs/envoy/v1.29.0/api-v3/config/config", "html_meta": null, "expected": "1.29.0", "note": "envoy versioned"}
+{"url": "https://www.envoyproxy.io/docs/envoy/latest/start/start", "html_meta": null, "expected": null, "note": "latest alias"}
+{"url": "https://prometheus.io/docs/prometheus/2.53/configuration/configuration/", "html_meta": null, "expected": "2.53", "note": "docs product version"}
+{"url": "https://prometheus.io/docs/prometheus/latest/querying/basics/", "html_meta": null, "expected": null, "note": "latest alias"}
+{"url": "https://grafana.com/docs/grafana/v10.4/setup-grafana/", "html_meta": null, "expected": "10.4", "note": "grafana versioned"}
+{"url": "https://grafana.com/docs/grafana/latest/dashboards/", "html_meta": null, "expected": null, "note": "latest alias"}
+{"url": "https://docs.openshift.com/container-platform/4.15/welcome/index.html", "html_meta": null, "expected": "4.15", "note": "docs host product version"}
+{"url": "https://react.dev/reference/react/useState", "html_meta": null, "expected": null, "note": "react current"}
+{"url": "https://legacy.reactjs.org/docs/hooks-intro.html", "html_meta": null, "expected": null, "note": "legacy site, no version"}
+{"url": "https://18.react.dev/reference/react", "html_meta": null, "expected": "18", "note": "version in the host"}
+{"url": "https://reactnative.dev/docs/0.72/getting-started", "html_meta": null, "expected": "0.72", "note": "react native zero major"}
+{"url": "https://reactnative.dev/docs/next/getting-started", "html_meta": null, "expected": null, "note": "next alias"}
+{"url": "https://reactnative.dev/docs/getting-started", "html_meta": null, "expected": null, "note": "react native current"}
+{"url": "https://v2.vuejs.org/v2/guide/", "html_meta": null, "expected": "2", "note": "vue 2 docs"}
+{"url": "https://vuejs.org/guide/introduction.html", "html_meta": null, "expected": null, "note": "vue current"}
+{"url": "https://router.vuejs.org/guide/", "html_meta": null, "expected": null, "note": "vue router current"}
+{"url": "https://v3-migration.vuejs.org/breaking-changes/", "html_meta": null, "expected": null, "note": "migration guide host"}
+{"url": "https://v17.angular.io/guide/component-overview", "html_meta": null, "expected": "17", "note": "version in the host"}
+{"url": "https://angular.dev/guide/components", "html_meta": null, "expected": null, "note": "angular current"}
+{"url": "https://angular.io/guide/releases", "html_meta": null, "expected": null, "note": "release policy page"}
+{"url": "https://nextjs.org/docs/14/app/building-your-application/routing", "html_meta": null, "expected": "14", "note": "next major archive"}
+{"url": "https://nextjs.org/docs/app/api-reference/functions/fetch", "html_meta": null, "expected": null, "note": "next current"}
+{"url": "https://nextjs.org/docs/pages/building-your-application", "html_meta": null, "expected": null, "note": "next pages router"}
+{"url": "https://github.com/vercel/next.js/releases/tag/v14.1.0", "html_meta": null, "expected": null, "note": "release page"}
+{"url": "https://nuxt.com/docs/getting-started/introduction", "html_meta": null, "expected": null, "note": "nuxt current"}
+{"url": "https://v2.nuxt.com/docs/get-started/installation", "html_meta": null, "expected": "2", "note": "version in the host"}
+{"url": "https://svelte.dev/docs/svelte/overview", "html_meta": null, "expected": null, "note": "svelte current"}
+{"url": "https://v4.svelte.dev/docs/introduction", "html_meta": null, "expected": "4", "note": "version in the host"}
+{"url": "https://guides.emberjs.com/v5.6.0/components/", "html_meta": null, "expected": "5.6.0", "note": "ember guides"}
+{"url": "https://guides.emberjs.com/release/components/", "html_meta": null, "expected": null, "note": "release alias"}
+{"url": "https://api.emberjs.com/ember/5.6/classes/Component", "html_meta": null, "expected": "5.6", "note": "ember api"}
+{"url": "https://getbootstrap.com/docs/5.3/getting-started/introduction/", "html_meta": null, "expected": "5.3", "note": "bootstrap"}
+{"url": "https://getbootstrap.com/docs/4.6/components/alerts/", "html_meta": null, "expected": "4.6", "note": "bootstrap"}
+{"url": "https://v3.tailwindcss.com/docs/installation", "html_meta": null, "expected": "3", "note": "version in the host"}
+{"url": "https://tailwindcss.com/docs/installation", "html_meta": null, "expected": null, "note": "tailwind current"}
+{"url": "https://webpack.js.org/concepts/", "html_meta": null, "expected": null, "note": "webpack current"}
+{"url": "https://v4.webpack.js.org/concepts/", "html_meta": null, "expected": "4", "note": "version in the host"}
+{"url": "https://eslint.org/docs/v8.x/rules/no-unused-vars", "html_meta": null, "expected": "8.x", "note": "eslint archive"}
+{"url": "https://eslint.org/docs/latest/rules/no-unused-vars", "html_meta": null, "expected": null, "note": "latest alias"}
+{"url": "https://prettier.io/docs/en/options.html", "html_meta": null, "expected": null, "note": "prettier"}
+{"url": "https://babeljs.io/docs/v7-migration", "html_meta": null, "expected": null, "note": "migration guide name"}
+{"url": "https://jestjs.io/docs/29.7/getting-started", "html_meta": null, "expected": "29.7", "note": "docusaurus versioned path"}
+{"url": "https://jestjs.io/docs/next/getting-started", "html_meta": null, "expected": null, "note": "next alias"}
+{"url": "https://jestjs.io/docs/getting-started", "html_meta": null, "expected": null, "note": "jest current"}
+{"url": "https://playwright.dev/docs/intro", "html_meta": null, "expected": null, "note": "unversioned"}
+{"url": "https://ionicframework.com/docs/v6/components", "html_meta": null, "expected": "6", "note": "ionic archive"}
+{"url": "https://ionicframework.com/docs/components", "html_meta": null, "expected": null, "note": "ionic current"}
+{"url": "https://api.jquery.com/jQuery.ajax/", "html_meta": null, "expected": null, "note": "jquery api"}
+{"url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-5-4.html", "html_meta": null, "expected": null, "note": "release notes page"}
+{"url": "https://www.typescriptlang.org/docs/handbook/2/basic-types.html", "html_meta": null, "expected": null, "note": "handbook edition, not TS version"}
+{"url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array", "html_meta": null, "expected": null, "note": "mdn"}
+{"url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/429", "html_meta": null, "expected": null, "note": "status code"}
+{"url": "https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_grid_layout", "html_meta": null, "expected": null, "note": "mdn"}
+{"url": "https://guides.rubyonrails.org/v7.1/active_record_basics.html", "html_meta": null, "expected": "7.1", "note": "rails guides archive"}
+{"url": "https://guides.rubyonrails.org/active_record_basics.html", "html_meta": null, "expected": null, "note": "rails current"}
+{"url": "https://api.rubyonrails.org/v7.1.3/classes/ActiveRecord/Base.html", "html_meta": null, "expected": "7.1.3", "note": "rails api archive"}
+{"url": "https://edgeguides.rubyonrails.org/routing.html", "html_meta": null, "expected": null, "note": "edge guides"}
+{"url": "https://ruby-doc.org/3.3.0/String.html", "html_meta": null, "expected": "3.3.0", "note": "version first on non-docs host"}
+{"url": "https://docs.ruby-lang.org/en/3.3/String.html", "html_meta": null, "expected": "3.3", "note": "ruby docs"}
+{"url": "https://docs.ruby-lang.org/en/master/String.html", "html_meta": null, "expected": null, "note": "master alias"}
+{"url": "https://laravel.com/docs/11.x/routing", "html_meta": null, "expected": "11.x", "note": "laravel"}
+{"url": "https://laravel.com/docs/10.x/eloquent", "html_meta": null, "expected": "10.x", "note": "laravel"}
+{"url": "https://laravel.com/docs/master/routing", "html_meta": null, "expected": null, "note": "master alias"}
+{"url": "https://symfony.com/doc/6.4/routing.html", "html_meta": null, "expected": "6.4", "note": "symfony"}
+{"url": "https://symfony.com/doc/current/routing.html", "html_meta": null, "expected": null, "note": "current alias"}
+{"url": "https://www.php.net/manual/en/function.array-map.php", "html_meta": null, "expected": null, "note": "php manual"}
+{"url": "https://docs.spring.io/spring-framework/docs/5.3.x/reference/html/core.html", "html_meta": null, "expected": "5.3.x", "note": "spring framework archive"}
+{"url": "https://docs.spring.io/spring-framework/docs/6.1.x/javadoc-api/", "html_meta": null, "expected": "6.1.x", "note": "spring javadoc"}
+{"url": "https://docs.spring.io/spring-boot/docs/2.7.18/reference/html/", "html_meta": null, "expected": "2.7.18", "note": "spring boot archive"}
+{"url": "https://docs.spring.io/spring-boot/docs/current/reference/html/", "html_meta": null, "expected": null, "note": "current alias"}
+{"url": "https://docs.spring.io/spring-boot/3.3/reference/features/index.html", "html_meta": null, "expected": "3.3", "note": "docs host product version"}
+{"url": "https://docs.spring.io/spring-boot/reference/features/index.html", "html_meta": null, "expected": null, "note": "spring boot current"}
+{"url": "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html", "html_meta": null, "expected": "21", "note": "javase release"}
+{"url": "https://docs.oracle.com/javase/8/docs/api/java/lang/String.html", "html_meta": null, "expected": "8", "note": "javase 8"}
+{"url": "https://docs.gradle.org/8.5/userguide/userguide.html", "html_meta": null, "expected": "8.5", "note": "gradle"}
+{"url": "https://docs.gradle.org/current/userguide/userguide.html", "html_meta": null, "expected": null, "note": "current alias"}
+{"url": "https://docs.jboss.org/hibernate/orm/6.4/userguide/html_single/Hibernate_User_Guide.html", "html_meta": null, "expected": "6.4", "note": "hibernate"}
+{"url": "https://quarkus.io/version/3.2/guides/getting-started", "html_meta": null, "expected": "3.2", "note": "quarkus archive"}
+{"url": "https://quarkus.io/guides/getting-started", "html_meta": null, "expected": null, "note": "quarkus current"}
+{"url": "https://javadoc.io/doc/org.slf4j/slf4j-api/2.0.9/index.html", "html_meta": null, "expected": "2.0.9", "note": "javadoc.io"}
+{"url": "https://javadoc.io/doc/com.google.guava/guava/33.0.0-jre/index.html", "html_meta": null, "expected": "33.0.0-jre", "note": "suffixed version"}
+{"url": "https://kotlinlang.org/docs/home.html", "html_meta": null, "expected": null, "note": "kotlin"}
+{"url": "https://docs.scala-lang.org/scala3/book/introduction.html", "html_meta": null, "expected": null, "note": "language name with digit"}
+{"url": "https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html", "html_meta": null, "expected": null, "note": "maven"}
+{"url": "https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/concepts.html", "html_meta": null, "expected": null, "note": "latest alias"}
+{"url": "https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html", "html_meta": null, "expected": null, "note": "latest alias"}
+{"url": "https://docs.aws.amazon.com/cli/latest/reference/s3/cp.html", "html_meta": null, "expected": null, "note": "latest alias"}
+{"url": "https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html", "html_meta": null, "expected": null, "note": "latest alias"}
+{"url": "https://docs.aws.amazon.com/sdk-for-javascript/v3/developer-guide/welcome.html", "html_meta": null, "expected": "3", "note": "sdk major"}
+{"url": "https://docs.aws.amazon.com/sdk-for-javascript/v2/developer-guide/welcome.html", "html_meta": null, "expected": "2", "note": "sdk major"}
+{"url": "https://docs.aws.amazon.com/AWSJavaScriptSDK/v3/latest/client/s3/", "html_meta": null, "expected": "3", "note": "latest of a major"}
+{"url": "https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3.html", "html_meta": null, "expected": null, "note": "service path v1 then latest"}
+{"url": "https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/aws-resource-s3-bucket.html", "html_meta": null, "expected": null, "note": "latest alias"}
+{"url": "https://docs.aws.amazon.com/eks/latest/userguide/kubernetes-versions.html", "html_meta": null, "expected": null, "note": "page about versions"}
+{"url": "https://aws.amazon.com/about-aws/whats-new/2024/03/amazon-s3-feature/", "html_meta": null, "expected": null, "note": "dated announcement"}
+{"url": "https://aws.amazon.com/blogs/aws/new-feature-for-amazon-s3/", "html_meta": null, "expected": null, "note": "blog"}
+{"url": "https://sdk.amazonaws.com/java/api/latest/software/amazon/awssdk/services/s3/S3Client.html", "html_meta": null, "expected": null, "note": "latest alias"}
+{"url": "https://cloud.google.com/storage/docs/json_api/v1/objects/insert", "html_meta": null, "expected": "1", "note": "api major"}
+{"url": "https://cloud.google.com/bigquery/docs/reference/rest/v2/jobs", "html_meta": null, "expected": "2", "note": "api major"}
+{"url": "https://cloud.google.com/pubsub/docs/reference/rest/v1/projects.topics", "html_meta": null, "expected": "1", "note": "api major"}
+{"url": "https://cloud.google.com/run/docs/quickstarts", "html_meta": null, "expected": null, "note": "unversioned"}
+{"url": "https://cloud.google.com/kubernetes-engine/docs/release-notes", "html_meta": null, "expected": null, "note": "release notes"}
+{"url": "https://cloud.google.com/python/docs/reference/storage/latest", "html_meta": null, "expected": null, "note": "latest alias"}
+{"url": "https://cloud.google.com/python/docs/reference/storage/2.14.0/client", "html_meta": null, "expected": "2.14.0", "note": "client library version"}
+{"url": "https://cloud.google.com/java/docs/reference/google-cloud-storage/2.36.1/com.google.cloud.storage", "html_meta": null, "expected": "2.36.1", "note": "client library version"}
+{"url": "https://cloud.google.com/sdk/gcloud/reference/compute/instances/create", "html_meta": null, "expected": null, "note": "gcloud reference"}
+{"url": "https://cloud.google.com/apis/design/versioning", "html_meta": null, "expected": null, "note": "page about versioning"}
+{"url": "https://googleapis.dev/python/storage/latest/client.html", "html_meta": null, "expected": null, "note": "latest alias"}
+{"url": "https://googleapis.dev/nodejs/storage/7.7.0/Bucket.html", "html_meta": null, "expected": "7.7.0", "note": "client library version"}
+{"url": "https://firebase.google.com/docs/reference/js/v8/firebase", "html_meta": null, "expected": "8", "note": "firebase legacy sdk"}
+{"url": "https://firebase.google.com/docs/firestore/quotas", "html_meta": null, "expected": null, "note": "quotas page"}
+{"url": "https://learn.microsoft.com/en-us/azure/storage/blobs/storage-blobs-introduction", "html_meta": null, "expected": null, "note": "azure"}
+{"url": "https://learn.microsoft.com/en-us/rest/api/storageservices/versioning-for-the-azure-storage-services", "html_meta": null, "expected": null, "note": "page about versions"}
+{"url": "https://learn.microsoft.com/en-us/azure/aks/supported-kubernetes-versions", "html_meta": null, "expected": null, "note": "page about versions"}
+{"url": "https://learn.microsoft.com/en-us/python/api/azure-storage-blob/azure.storage.blob?view=azure-python", "html_meta": null, "expected": null, "note": "query string"}
+{"url": "https://learn.microsoft.com/en-us/javascript/api/@azure/storage-blob/", "html_meta": null, "expected": null, "note": "scoped package without version"}
+{"url": "https://learn.microsoft.com/en-us/graph/api/user-get?view=graph-rest-1.0", "html_meta": null, "expected": null, "note": "version in query string"}
+{"url": "https://learn.microsoft.com/en-us/dotnet/core/whats-new/dotnet-8/overview", "html_meta": null, "expected": null, "note": "release overview page"}
+{"url": "https://learn.microsoft.com/en-us/azure/devops/pipelines/?view=azure-devops", "html_meta": null, "expected": null, "note": "query string"}
+{"url": "https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_scopes?view=powershell-7.4", "html_meta": null, "expected": null, "note": "version in query string"}
+{"url": "https://learn.microsoft.com/en-us/rest/api/storageservices/version-2023-11-03", "html_meta": null, "expected": null, "note": "calver service version page"}
+{"url": "https://docs.stripe.com/api/charges", "html_meta": null, "expected": null, "note": "stripe api"}
+{"url": "https://docs.stripe.com/rate-limits", "html_meta": null, "expected": null, "note": "stripe"}
+{"url": "https://stripe.com/docs/api/versioning", "html_meta": null, "expected": null, "note": "page about versioning"}
+{"url": "https://docs.stripe.com/upgrades#2024-06-20", "html_meta": null, "expected": null, "note": "date in fragment"}
+{"url": "https://docs.stripe.com/changelog/acacia/2024-09-30/checkout-sessions", "html_meta": null, "expected": null, "note": "dated changelog"}
+{"url": "https://docs.stripe.com/payments/accept-a-payment?platform=web&ui=elements", "html_meta": null, "expected": null, "note": "query string"}
+{"url": "https://www.twilio.com/docs/usage/api", "html_meta": null, "expected": null, "note": "twilio"}
+{"url": "https://www.twilio.com/docs/sms/api/message-resource", "html_meta": null, "expected": null, "note": "twilio"}
+{"url": "https://www.twilio.com/docs/api/errors/20003", "html_meta": null, "expected": null, "note": "error code"}
+{"url": "https://www.twilio.com/docs/libraries/reference/twilio-python/9.0.0/", "html_meta": null, "expected": "9.0.0", "note": "helper library version"}
+{"url": "https://www.twilio.com/en-us/changelog", "html_meta": null, "expected": null, "note": "changelog"}
+{"url": "https://api.slack.com/methods/chat.postMessage", "html_meta": null, "expected": null, "note": "slack"}
+{"url": "https://shopify.dev/docs/api/admin-graphql/2024-01/queries/products", "html_meta": null, "expected": "2024-01", "note": "calver api version"}
+{"url": "https://shopify.dev/docs/api/admin-graphql/latest/queries/products", "html_meta": null, "expected": null, "note": "latest alias"}
+{"url": "https://developer.paypal.com/docs/api/orders/v2/", "html_meta": null, "expected": "2", "note": "api major"}
+{"url": "https://www.postgresql.org/docs/16/sql-select.html", "html_meta": null, "expected": "16", "note": "postgres major"}
+{"url": "https://www.postgresql.org/docs/15/indexes.html", "html_meta": null, "expected": "15", "note": "postgres major"}
+{"url": "https://www.postgresql.org/docs/12/functions-json.html", "html_meta": null, "expected": "12", "note": "postgres major"}
+{"url": "https://www.postgresql.org/docs/9.6/indexes.html", "html_meta": null, "expected": "9.6", "note": "postgres legacy"}
+{"url": "https://www.postgresql.org/docs/current/sql-select.html", "html_meta": null, "expected": null, "note": "current alias"}
+{"url": "https://www.postgresql.org/docs/devel/sql-select.html", "html_meta": null, "expected": null, "note": "devel tree"}
+{"url": "https://www.postgresql.org/docs/release/16.2/", "html_meta": null, "expected": null, "note": "release notes page"}
+{"url": "https://www.postgresql.org/about/news/postgresql-162-released-2807/", "html_meta": null, "expected": null, "note": "news id"}
+{"url": "https://dev.mysql.com/doc/refman/8.0/en/select.html", "html_meta": null, "expected": "8.0", "note": "mysql refman"}
+{"url": "https://dev.mysql.com/doc/refman/8.4/en/innodb-storage-engine.html", "html_meta": null, "expected": "8.4", "note": "mysql refman"}
+{"url": "https://dev.mysql.com/doc/relnotes/mysql/8.0/en/news-8-0-36.html", "html_meta": null, "expected": null, "note": "release notes"}
+{"url": "https://mariadb.com/kb/en/select/", "html_meta": null, "expected": null, "note": "mariadb kb"}
+{"url": "https://redis.io/docs/latest/commands/set/", "html_meta": null, "expected": null, "note": "latest alias"}
+{"url": "https://redis.io/commands/set/", "html_meta": null, "expected": null, "note": "redis commands"}
+{"url": "https://redis.io/docs/latest/operate/rs/7.4/installing-upgrading/", "html_meta": null, "expected": "7.4", "note": "product version under latest"}
+{"url": "https://www.mongodb.com/docs/v7.0/reference/operator/query/", "html_meta": null, "expected": "7.0", "note": "mongodb archive"}
+{"url": "https://www.mongodb.com/docs/manual/reference/operator/query/", "html_meta": null, "expected": null, "note": "mongodb current"}
+{"url": "https://www.mongodb.com/docs/drivers/node/current/", "html_meta": null, "expected": null, "note": "current alias"}
+{"url": "https://www.mongodb.com/docs/drivers/node/v6.5/fundamentals/", "html_meta": null, "expected": "6.5", "note": "driver version"}
+{"url": "https://www.elastic.co/guide/en/elasticsearch/reference/8.13/index.html", "html_meta": null, "expected": "8.13", "note": "elastic reference"}
+{"url": "https://www.elastic.co/guide/en/elasticsearch/reference/7.17/search-search.html", "html_meta": null, "expected": "7.17", "note": "elastic reference"}
+{"url": "https://www.elastic.co/guide/en/elasticsearch/reference/current/index.html", "html_meta": null, "expected": null, "note": "current alias"}
+{"url": "https://www.elastic.co/guide/en/kibana/7.17/index.html", "html_meta": null, "expected": "7.17", "note": "elastic product guide"}
+{"url": "https://www.elastic.co/docs/reference/elasticsearch", "html_meta": null, "expected": null, "note": "new elastic docs"}
+{"url": "https://cassandra.apache.org/doc/4.1/index.html", "html_meta": null, "expected": "4.1", "note": "cassandra"}
+{"url": "https://cassandra.apache.org/doc/latest/", "html_meta": null, "expected": null, "note": "latest alias"}
+{"url": "https://www.sqlite.org/lang_select.html", "html_meta": null, "expected": null, "note": "sqlite"}
+{"url": "https://sqlite.org/releaselog/3_45_0.html", "html_meta": null, "expected": null, "note": "release log"}
+{"url": "https://www.ibm.com/docs/en/db2/11.5?topic=queries", "html_meta": null, "expected": "11.5", "note": "ibm docs product version"}
+{"url": "https://docs.confluent.io/platform/7.6/overview.html", "html_meta": null, "expected": "7.6", "note": "docs host product version"}
+{"url": "https://kafka.apache.org/documentation/", "html_meta": null, "expected": null, "note": "kafka current"}
+{"url": "https://supabase.com/docs/reference/javascript/v1/select", "html_meta": null, "expected": "1", "note": "client major"}
+{"url": "https://supabase.com/docs/reference/javascript/select", "html_meta": null, "expected": null, "note": "client current"}
+{"url": "https://developer.hashicorp.com/terraform/language/v1.5.x/expressions", "html_meta": null, "expected": "1.5.x", "note": "terraform archive"}
+{"url": "https://developer.hashicorp.com/terraform/language/expressions", "html_meta": null, "expected": null, "note": "terraform current"}
+{"url": "https://developer.hashicorp.com/vault/docs/v1.15.x/secrets/kv", "html_meta": null, "expected": "1.15.x", "note": "vault archive"}
+{"url": "https://developer.hashicorp.com/vault/api-docs/v1.14.x/secret/kv", "html_meta": null, "expected": "1.14.x", "note": "vault api archive"}
+{"url": "https://developer.hashicorp.com/consul/docs/v1.16.x/connect", "html_meta": null, "expected": "1.16.x", "note": "consul archive"}
+{"url": "https://registry.terraform.io/providers/hashicorp/aws/5.31.0/docs", "html_meta": null, "expected": "5.31.0", "note": "provider version"}
+{"url": "https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/s3_bucket", "html_meta": null, "expected": null, "note": "latest alias"}
+{"url": "https://docs.ansible.com/ansible/latest/collections/ansible/builtin/copy_module.html", "html_meta": null, "expected": null, "note": "latest alias"}
+{"url": "https://docs.ansible.com/ansible/2.9/modules/copy_module.html", "html_meta": null, "expected": "2.9", "note": "docs host product version"}
+{"url": "https://docs.ansible.com/ansible-core/2.16/index.html", "html_meta": null, "expected": "2.16", "note": "docs host product version"}
+{"url": "https://docs.docker.com/engine/api/v1.45/", "html_meta": null, "expected": "1.45", "note": "docker engine api"}
+{"url": "https://docs.docker.com/engine/api/v1.43/#tag/Container", "html_meta": null, "expected": "1.43", "note": "fragment ignored"}
+{"url": "https://docs.docker.com/compose/compose-file/", "html_meta": null, "expected": null, "note": "unversioned"}
+{"url": "https://docs.docker.com/engine/release-notes/26.1/", "html_meta": null, "expected": null, "note": "release notes"}
+{"url": "https://docs.docker.com/get-started/", "html_meta": null, "expected": null, "note": "unversioned"}
+{"url": "https://httpd.apache.org/docs/2.4/mod/core.html", "html_meta": null, "expected": "2.4", "note": "httpd"}
+{"url": "https://nginx.org/en/docs/http/ngx_http_core_module.html", "html_meta": null, "expected": null, "note": "nginx"}
+{"url": "https://www.puppet.com/docs/puppet/8/puppet_index.html", "html_meta": null, "expected": "8", "note": "puppet major"}
+{"url": "https://docs.saltproject.io/en/3006/ref/states/all/index.html", "html_meta": null, "expected": "3006", "note": "salt release number"}
+{"url": "https://www.jenkins.io/doc/book/pipeline/", "html_meta": null, "expected": null, "note": "jenkins"}
+{"url": "https://docs.gitlab.com/16.11/ee/ci/yaml/", "html_meta": null, "expected": "16.11", "note": "gitlab archive on docs host"}
+{"url": "https://docs.gitlab.com/ee/ci/yaml/", "html_meta": null, "expected": null, "note": "gitlab current"}
+{"url": "https://archives.docs.gitlab.com/15.11/ee/ci/yaml/", "html_meta": null, "expected": "15.11", "note": "gitlab archive host"}
+{"url": "https://gitlab.com/gitlab-org/gitlab/-/issues/12", "html_meta": null, "expected": null, "note": "issue number"}
+{"url": "https://docs.github.com/en/enterprise-server@3.12/admin/overview", "html_meta": null, "expected": "3.12", "note": "ghes version"}
+{"url": "https://docs.github.com/en/enterprise-server@3.11/rest", "html_meta": null, "expected": "3.11", "note": "ghes version"}
+{"url": "https://docs.github.com/en/enterprise-cloud@latest/admin", "html_meta": null, "expected": null, "note": "latest alias after at"}
+{"url": "https://docs.github.com/en/rest/repos/repos?apiVersion=2022-11-28", "html_meta": null, "expected": null, "note": "calver in query string"}
+{"url": "https://docs.github.com/en/actions/using-workflows/workflow-syntax-for-github-actions", "html_meta": null, "expected": null, "note": "github docs"}
+{"url": "https://developer.github.com/v3/", "html_meta": null, "expected": "3", "note": "legacy api major"}
+{"url": "https://developer.atlassian.com/cloud/jira/platform/rest/v3/intro/", "html_meta": null, "expected": "3", "note": "jira api major"}
+{"url": "https://docs.atlassian.com/software/jira/docs/api/REST/9.12.0/", "html_meta": null, "expected": "9.12.0", "note": "jira server rest"}
+{"url": "https://confluence.atlassian.com/doc/confluence-8-5-release-notes-1283431195.html", "html_meta": null, "expected": null, "note": "release notes"}
+{"url": "https://jira.example.com/browse/PROJ-12", "html_meta": null, "expected": null, "note": "ticket key"}
+{"url": "https://doc.rust-lang.org/1.75.0/book/", "html_meta": null, "expected": "1.75.0", "note": "rust pinned book"}
+{"url": "https://doc.rust-lang.org/stable/std/", "html_meta": null, "expected": null, "note": "stable alias"}
+{"url": "https://doc.rust-lang.org/std/vec/struct.Vec.html", "html_meta": null, "expected": null, "note": "rust current std"}
+{"url": "https://doc.rust-lang.org/book/ch04-01-what-is-ownership.html", "html_meta": null, "expected": null, "note": "chapter number"}
+{"url": "https://doc.rust-lang.org/edition-guide/rust-2021/index.html", "html_meta": null, "expected": null, "note": "edition, not version"}
+{"url": "https://docs.rs/serde/1.0.197/serde/", "html_meta": null, "expected": "1.0.197", "note": "docs.rs crate version"}
+{"url": "https://docs.rs/tokio/1.36.0/tokio/sync/index.html", "html_meta": null, "expected": "1.36.0", "note": "docs.rs crate version"}
+{"url": "https://docs.rs/serde/latest/serde/", "html_meta": null, "expected": null, "note": "latest alias"}
+{"url": "https://docs.rs/reqwest/latest/reqwest/struct.Client.html", "html_meta": null, "expected": null, "note": "latest alias"}
+{"url": "https://github.com/rust-lang/rust/pull/12", "html_meta": null, "expected": null, "note": "pull request number"}
+{"url": "https://pkg.go.dev/github.com/gin-gonic/gin@v1.9.1", "html_meta": null, "expected": "1.9.1", "note": "go module at version"}
+{"url": "https://pkg.go.dev/golang.org/x/net@v0.22.0/html", "html_meta": null, "expected": "0.22.0", "note": "go module at version"}
+{"url": "https://pkg.go.dev/net/http", "html_meta": null, "expected": null, "note": "go stdlib"}
+{"url": "https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/service/s3", "html_meta": null, "expected": null, "note": "major glued to module name"}
+{"url": "https://pkg.go.dev/github.com/redis/go-redis/v9", "html_meta": null, "expected": "9", "note": "go module major path"}
+{"url": "https://go.dev/doc/effective_go", "html_meta": null, "expected": null, "note": "go docs"}
+{"url": "https://go.dev/doc/go1.22", "html_meta": null, "expected": null, "note": "release notes page"}
+{"url": "https://tip.golang.org/doc/go1.23", "html_meta": null, "expected": null, "note": "release notes page"}
+{"url": "https://docusaurus.io/docs/installation", "html_meta": "<meta name=\"docsearch:docusaurus_tag\" content=\"docs-default-current\">", "expected": null, "note": "docusaurus current"}
+{"url": "https://docusaurus.io/docs/2.x/installation", "html_meta": "<meta name=\"docsearch:docusaurus_tag\" content=\"docs-default-2.x\">", "expected": "2.x", "note": "docusaurus versioned tag"}
+{"url": "https://docusaurus.io/docs/3.1.1/installation", "html_meta": "<meta name=\"docsearch:docusaurus_tag\" content=\"docs-default-3.1.1\">", "expected": "3.1.1", "note": "docusaurus versioned tag"}
+{"url": "https://docusaurus.io/docs/next/installation", "html_meta": "<meta name=\"docsearch:docusaurus_tag\" content=\"docs-default-next\">", "expected": null, "note": "next alias tag"}
+{"url": "https://example-docusaurus.dev/api/2.0/intro", "html_meta": "<meta name=\"docsearch:docusaurus_tag\" content=\"docs-api-2.0\">", "expected": "2.0", "note": "plugin instance tag"}
+{"url": "https://redux.js.org/introduction/getting-started", "html_meta": "<meta name=\"docsearch:docusaurus_tag\" content=\"docs-default-current\">", "expected": null, "note": "docusaurus current"}
+{"url": "https://jestjs.io/docs/29.7/expect", "html_meta": "<meta name=\"docsearch:docusaurus_tag\" content=\"docs-default-29.7\">", "expected": "29.7", "note": "tag agrees with url"}
+{"url": "https://reactnative.dev/docs/0.73/flexbox", "html_meta": "<meta name=\"docsearch:docusaurus_tag\" content=\"docs-default-0.73\">", "expected": "0.73", "note": "tag agrees with url"}
+{"url": "https://typesense.org/docs/0.25.2/api/", "html_meta": "<meta name=\"docsearch:version\" content=\"0.25.2\">", "expected": "0.25.2", "note": "docsearch version"}
+{"url": "https://docs.example-search.com/guide/indexing", "html_meta": "<meta name=\"docsearch:version\" content=\"v3.4\">", "expected": "3.4", "note": "docsearch v prefix"}
+{"url": "https://docs.example-search.com/guide/indexing", "html_meta": "<meta name=\"docsearch:version\" content=\"latest\">", "expected": null, "note": "docsearch alias"}
+{"url": "https://docs.example-search.com/guide/indexing", "html_meta": "<meta name=\"docsearch:version\" content=\"current,2.x\">", "expected": "2.x", "note": "docsearch list"}
+{"url": "https://docs.example-search.com/v2/guide/indexing", "html_meta": "<meta name=\"docsearch:version\" content=\"2.4\">", "expected": "2.4", "note": "meta more specific than url"}
+{"url": "https://www.example.com/docs/setup", "html_meta": "<meta name=\"version\" content=\"1.2.3\">", "expected": "1.2.3", "note": "plain version meta"}
+{"url": "https://www.example.com/docs/setup", "html_meta": "<meta name=\"version\" content=\"stable\">", "expected": null, "note": "alias in version meta"}
+{"url": "https://docusaurus.io/blog/releases/3.0", "html_meta": "<meta name=\"generator\" content=\"Docusaurus v3.1.1\">", "expected": null, "note": "generator is tool version"}
+{"url": "https://www.example-sphinx.org/en/latest/usage.html", "html_meta": "<meta name=\"generator\" content=\"Sphinx 7.2.6\">", "expected": null, "note": "generator is tool version"}
+{"url": "https://squidfunk.github.io/mkdocs-material/getting-started/", "html_meta": "<meta name=\"generator\" content=\"mkdocs-1.5.3, mkdocs-material-9.5.3\">", "expected": null, "note": "generator is tool version"}
+{"url": "https://gohugo.io/content-management/organization/", "html_meta": "<meta name=\"generator\" content=\"Hugo 0.121.1\">", "expected": null, "note": "generator is tool version"}
+{"url": "https://docs.gitbook.com/content-editor/blocks", "html_meta": "<meta name=\"generator\" content=\"GitBook 3.2.3\">", "expected": null, "note": "generator is tool version"}
+{"url": "https://acme.gitbook.io/acme/v/2.0/getting-started", "html_meta": null, "expected": "2.0", "note": "gitbook variant path"}
+{"url": "https://acme.gitbook.io/acme/getting-started", "html_meta": null, "expected": null, "note": "gitbook default variant"}
+{"url": "https://mintlify.com/docs/settings/global", "html_meta": null, "expected": null, "note": "mintlify"}
+{"url": "https://docs.example-mintlify.com/api-reference/endpoint/create", "html_meta": null, "expected": null, "note": "mintlify api reference"}
+{"url": "https://docs.example-mintlify.com/v2/api-reference/introduction", "html_meta": null, "expected": "2", "note": "mintlify versioned tab"}
+{"url": "https://docs.anthropic.com/en/api/messages", "html_meta": null, "expected": null, "note": "unversioned api docs"}
+{"url": "https://example.readthedocs.io/en/latest/", "html_meta": "<meta name=\"readthedocs-version-slug\" content=\"latest\">", "expected": null, "note": "rtd alias slug"}
+{"url": "https://example.readthedocs.io/en/1.4/", "html_meta": null, "expected": "1.4", "note": "rtd versioned"}
+{"url": "https://example.readthedocs.io/en/v3/", "html_meta": null, "expected": "3", "note": "rtd major"}
+{"url": "https://blog.example.com/2024/05/12/new-release", "html_meta": null, "expected": null, "note": "dated blog"}
+{"url": "https://www.example.com/news/2023/10/", "html_meta": null, "expected": null, "note": "dated archive"}
+{"url": "https://www.example.com/blog/posts/12", "html_meta": null, "expected": null, "note": "post id"}
+{"url": "https://engineering.example.com/2023/11/03/scaling-postgres-to-1-5m-qps", "html_meta": null, "expected": null, "note": "dated engineering blog"}
+{"url": "https://example.com/docs/2024/05/release-recap", "html_meta": null, "expected": null, "note": "dated docs archive"}
+{"url": "https://docs.example.com/changelog/2.3.0", "html_meta": null, "expected": null, "note": "changelog entry"}
+{"url": "https://docs.example.com/changelog/v2.3.0", "html_meta": null, "expected": null, "note": "changelog entry with v"}
+{"url": "https://example.com/releases/v3.0.0", "html_meta": null, "expected": null, "note": "release page"}
+{"url": "https://example.com/release-notes/v4.2", "html_meta": null, "expected": null, "note": "release notes"}
+{"url": "https://stackoverflow.com/questions/12345678/how-to-set-a-timeout", "html_meta": null, "expected": null, "note": "question id"}
+{"url": "https://forum.example.com/t/upgrade-question/12345/12", "html_meta": null, "expected": null, "note": "forum post number"}
+{"url": "https://support.example.com/hc/en-us/articles/360012345678", "html_meta": null, "expected": null, "note": "help center article id"}
+{"url": "https://www.example.com/users/id/12", "html_meta": null, "expected": null, "note": "id segment"}
+{"url": "https://docs.example.com/articles/12/", "html_meta": null, "expected": null, "note": "article id"}
+{"url": "https://example.com/search?q=v2.1", "html_meta": null, "expected": null, "note": "version in query string"}
+{"url": "https://example.com/docs?page=2", "html_meta": null, "expected": null, "note": "page number in query string"}
+{"url": "https://example.com/guide?ref=v1.0&utm_source=newsletter", "html_meta": null, "expected": null, "note": "ref in query string"}
+{"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "html_meta": null, "expected": null, "note": "query v param"}
+{"url": "https://news.ycombinator.com/item?id=39012345", "html_meta": null, "expected": null, "note": "query id"}
+{"url": "https://medium.com/@someone/how-we-cut-latency-in-half-3f2a", "html_meta": null, "expected": null, "note": "at handle"}
+{"url": "https://example.com/pricing", "html_meta": null, "expected": null, "note": "marketing page"}
+{"url": "https://example.com/careers/12-engineering-roles", "html_meta": null, "expected": null, "note": "number in slug"}
+{"url": "https://example.com/docs/guides/12-factor-app", "html_meta": null, "expected": null, "note": "number in slug"}
+{"url": "https://example.com/2024/", "html_meta": null, "expected": null, "note": "year archive"}
+{"url": "https://example.com/archive/2023/12/31/", "html_meta": null, "expected": null, "note": "dated archive"}
+{"url": "https://raw.githubusercontent.com/example/repo/v2.0.0/README.md", "html_meta": null, "expected": "2.0.0", "note": "file at tag"}
+{"url": "https://github.com/django/django/blob/4.2/docs/topics/db/models.txt", "html_meta": null, "expected": "4.2", "note": "branch name in a blob path"}
+{"url": "https://github.com/example/repo/blob/main/docs/guide.md", "html_meta": null, "expected": null, "note": "main branch"}
+{"url": "https://github.com/example/repo/wiki/Home", "html_meta": null, "expected": null, "note": "wiki"}
+{"url": "https://status.example.com/incidents/12", "html_meta": null, "expected": null, "note": "incident id"}
+{"url": "https://example.com/docs/api/2023-10-16/charges", "html_meta": null, "expected": null, "note": "calver date segment"}
+{"url": "https://www.rfc-editor.org/rfc/rfc9110.html", "html_meta": null, "expected": null, "note": "rfc number"}
+{"url": "https://datatracker.ietf.org/doc/html/rfc7231#section-6.5.1", "html_meta": null, "expected": null, "note": "rfc section in fragment"}
+{"url": "https://www.w3.org/TR/2021/REC-css-color-3-20210805/", "html_meta": null, "expected": null, "note": "dated spec"}
+{"url": "https://semver.org/spec/v2.0.0.html", "html_meta": null, "expected": "2.0.0", "note": "spec page named by version"}
+{"url": "https://www.unicode.org/versions/Unicode15.1.0/", "html_meta": null, "expected": "15.1.0", "note": "version glued to name"}
+{"url": "https://openapi.example.com/docs/12345", "html_meta": null, "expected": null, "note": "large numeric id"}

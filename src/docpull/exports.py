@@ -17,7 +17,7 @@ from rich.markup import escape
 from . import export_formats as _export_formats
 from .models.document import DocumentRecord
 from .pack_reader import LocalPack, PackReadError, load_pack, sanitize_metadata
-from .skill_export import export_agent_skill
+from .skill_export import _yaml_string, export_agent_skill
 
 EXPORT_SCHEMA_VERSION = 1
 JSONL_FORMATS = _export_formats.JSONL_FORMATS
@@ -673,10 +673,3 @@ def _relative_path(path: Path, base: Path) -> str:
         return path.resolve().relative_to(base.resolve()).as_posix() or "."
     except ValueError:
         return path.resolve().as_posix()
-
-
-def _yaml_string(value: str, *, max_length: int) -> str:
-    text = " ".join(value.split())
-    if len(text) > max_length:
-        text = text[: max_length - 3].rstrip() + "..."
-    return text.replace("\\", "\\\\").replace('"', '\\"')

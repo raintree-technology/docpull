@@ -18,6 +18,8 @@ from urllib.parse import quote, urljoin, urlparse
 from bs4 import BeautifulSoup
 from defusedxml import ElementTree
 
+from .._jsonutil import decode_body as _decode_response
+from .._jsonutil import first_string as _first_string
 from .._jsonutil import slugify
 from .._jsonutil import string_list as _string_list
 from ..conversion.chunking import TokenCounter, chunk_markdown
@@ -32,6 +34,7 @@ from ..security.robots import RobotsChecker
 from ..security.url_validator import UrlValidator
 from ..time_utils import utc_now, utc_now_iso
 from .common import ContextPackError, artifact_ref, write_json
+from .common import local_name as _local_name
 
 FEED_WORKFLOW = "feed-pack"
 DEFAULT_FEED_OUTPUT_DIR = Path("packs/feed")
@@ -445,19 +448,6 @@ def _is_http_url(value: str) -> bool:
     return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
 
 
-def _decode_response(body: bytes, content_type: str) -> str:
-    encoding = "utf-8"
-    for part in content_type.split(";"):
-        stripped = part.strip()
-        if stripped.lower().startswith("charset="):
-            encoding = stripped.split("=", 1)[1].strip().strip("\"'") or encoding
-            break
-    try:
-        return body.decode(encoding)
-    except (LookupError, UnicodeDecodeError):
-        return body.decode("utf-8", errors="replace")
-
-
 def _parse_feed(text: str, *, source_url: str, source_kind: str) -> FeedPayload:
     stripped = text.lstrip()
     if stripped.startswith("{"):
@@ -763,10 +753,6 @@ def _drop_none(value: dict[str, Any]) -> dict[str, Any]:
     return {key: item for key, item in value.items() if item is not None}
 
 
-def _local_name(tag: str) -> str:
-    return tag.rsplit("}", 1)[-1] if "}" in tag else tag
-
-
 def _children(element: Any, name: str) -> list[Any]:
     return [child for child in list(element) if _local_name(child.tag) == name]
 
@@ -876,13 +862,6 @@ def _html_to_text(value: str) -> str:
 
 def _clean_text(value: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", re.sub(r"[ \t\r\f\v]+", " ", value)).strip()
-
-
-def _first_string(*values: Any) -> str | None:
-    for value in values:
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    return None
 
 
 def _dedupe(values: list[str]) -> list[str]:

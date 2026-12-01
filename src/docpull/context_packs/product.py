@@ -11,6 +11,7 @@ from urllib.parse import urljoin, urlparse
 from bs4 import Tag
 
 from ..policy import PolicyConfig
+from ..time_utils import utc_now_iso as _generated_at
 from .common import (
     CONTEXT_PACK_SCHEMA_VERSION,
     ContextPackError,
@@ -721,9 +722,3 @@ def _products_markdown(
     for index, page in enumerate(pages, start=1):
         lines.append(f"- [S{index}] [{quote_markdown(page.title or page.url)}]({page.url})")
     return "\n".join(lines)
-
-
-def _generated_at() -> str:
-    from ..time_utils import utc_now_iso
-
-    return utc_now_iso()

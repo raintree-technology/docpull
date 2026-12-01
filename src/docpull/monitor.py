@@ -17,6 +17,7 @@ from rich.markup import escape
 
 from .local_workflows import LocalWorkflowError, audit_pack, refresh_pack
 from .pack_tools import PackToolError, _artifact_ref, _write_json, diff_packs
+from .run_outputs import RunOutputError, add_output_arguments, emit_run_outputs, post_webhook
 from .state_paths import resolve_default_state_path
 from .time_utils import utc_now_iso
 
@@ -64,6 +65,16 @@ def create_monitor_parser() -> argparse.ArgumentParser:
         help="HTTPS Slack incoming-webhook URL; posts a summary when there are changes or failures. "
         "Used for this run only; never persisted or written to reports",
     )
+    run.add_argument(
+        "--webhook",
+        help="HTTPS URL that receives a signed JSON event when there are changes or failures. "
+        "Used for this run only; never persisted or written to reports",
+    )
+    run.add_argument(
+        "--webhook-secret-env",
+        help="Environment variable holding the HMAC-SHA256 signing secret (default: DOCPULL_WEBHOOK_SECRET)",
+    )
+    add_output_arguments(run)
 
     trigger = subparsers.add_parser("trigger", help="Alias for a single manual monitor run")
     trigger.add_argument("name")
@@ -75,6 +86,16 @@ def create_monitor_parser() -> argparse.ArgumentParser:
         help="HTTPS Slack incoming-webhook URL; posts a summary when there are changes or failures. "
         "Used for this run only; never persisted or written to reports",
     )
+    trigger.add_argument(
+        "--webhook",
+        help="HTTPS URL that receives a signed JSON event when there are changes or failures. "
+        "Used for this run only; never persisted or written to reports",
+    )
+    trigger.add_argument(
+        "--webhook-secret-env",
+        help="Environment variable holding the HMAC-SHA256 signing secret (default: DOCPULL_WEBHOOK_SECRET)",
+    )
+    add_output_arguments(trigger)
 
     pause = subparsers.add_parser("pause", help="Pause a monitor config")
     pause.add_argument("name")
@@ -130,7 +151,10 @@ def run_monitor_cli(argv: list[str] | None = None) -> int:
                 dry_run=args.dry_run,
                 github_issue_file=args.github_issue_file,
                 slack_webhook=args.slack_webhook,
+                webhook=args.webhook,
+                webhook_secret_env=args.webhook_secret_env,
             )
+            _emit_monitor_outputs(args, payload)
             return _print_run_result(console, payload, label="Monitor run", json_output=args.json_output)
         if args.command == "trigger":
             payload = run_monitor_once(
@@ -140,7 +164,10 @@ def run_monitor_cli(argv: list[str] | None = None) -> int:
                 github_issue_file=args.github_issue_file,
                 slack_webhook=args.slack_webhook,
                 trigger="manual",
+                webhook=args.webhook,
+                webhook_secret_env=args.webhook_secret_env,
             )
+            _emit_monitor_outputs(args, payload)
             return _print_run_result(console, payload, label="Monitor trigger", json_output=args.json_output)
         if args.command == "pause":
             payload = set_monitor_paused(args.name, True, state_dir=args.state_dir)
@@ -186,6 +213,16 @@ def run_monitor_cli(argv: list[str] | None = None) -> int:
         console.print("[red]Monitor failed:[/red] " + escape(str(err)))
         return 1
     return 1
+
+
+def _emit_monitor_outputs(args: argparse.Namespace, payload: dict[str, Any]) -> None:
+    emit_run_outputs(
+        "monitor",
+        payload,
+        metrics_out=args.metrics_out,
+        events_out=args.events_out,
+        labels={"name": payload.get("name")},
+    )
 
 
 def _print_run_result(console: Console, payload: dict[str, Any], *, label: str, json_output: bool) -> int:
@@ -281,6 +318,9 @@ def run_monitor_once(
     slack_webhook_supplied: bool = False,
     trigger: str = "scheduled",
     slack_post: Any = None,
+    webhook: str | None = None,
+    webhook_secret_env: str | None = None,
+    webhook_post: Any = None,
 ) -> dict[str, Any]:
     """Run one refresh cycle.
 
@@ -292,6 +332,8 @@ def run_monitor_once(
     if slack_webhook:
         _validate_slack_webhook(slack_webhook)
         slack_webhook_supplied = True
+    if webhook:
+        _validate_slack_webhook(webhook, flag="--webhook")
     config = _read_monitor_config(state_dir, name)
     if config.get("paused"):
         raise MonitorError(f"Monitor is paused: {name}")
@@ -419,6 +461,24 @@ def run_monitor_once(
             should_send=not dry_run and (bool(failures) or (has_changes and not duplicate)),
             post=slack_post or _post_json,
         )
+    if webhook:
+        if not dry_run and (bool(failures) or (has_changes and not duplicate)):
+            try:
+                payload["notification_outputs"]["webhook"] = post_webhook(
+                    webhook,
+                    "monitor",
+                    payload,
+                    secret_env=webhook_secret_env,
+                    labels={"name": payload.get("name")},
+                    post=webhook_post,
+                )
+            except RunOutputError as err:
+                payload["notification_outputs"]["webhook"] = {"status": "error", "error": str(err)[:200]}
+        else:
+            payload["notification_outputs"]["webhook"] = {
+                "status": "skipped",
+                "reason": "no new changes or failures",
+            }
     if refreshed:
         current["baseline_pack_dir"] = str(refreshed_pack_dir.resolve())
         current["last_checked_at"] = utc_now_iso()
@@ -432,10 +492,10 @@ def run_monitor_once(
     return payload
 
 
-def _validate_slack_webhook(url: str) -> None:
+def _validate_slack_webhook(url: str, *, flag: str = "--slack-webhook") -> None:
     parsed = urlparse(url)
     if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
-        raise MonitorError("--slack-webhook must be an https URL without embedded credentials")
+        raise MonitorError(f"{flag} must be an https URL without embedded credentials")
 
 
 def _post_json(url: str, body: dict[str, Any]) -> int:

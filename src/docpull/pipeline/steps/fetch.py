@@ -6,29 +6,24 @@ from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ...discovery.agent_files import find_markdown_mirror
 from ...http.protocols import HttpClient
 from ...models.events import EventType, FetchEvent, SkipReason
 from ...security.download_policy import (
     ALLOWED_DOCUMENT_CONTENT_TYPES,
+    _header_get,
     is_allowed_document_content_type,
 )
 from ...security.optout import evaluate_optout, parse_x_robots_tag
 from ...time_utils import parse_persisted_datetime, utc_now
 from ..base import EventEmitter, PageContext
+from .soft_404 import Soft404Detector
 
 if TYPE_CHECKING:
     from ...cache import CacheManager
+    from ...security.robots import RobotsChecker
 
 logger = logging.getLogger(__name__)
-
-
-def _header_get(headers: dict[str, str], name: str) -> str | None:
-    """Case-insensitive header lookup against a plain dict."""
-    target = name.lower()
-    for key, value in headers.items():
-        if key.lower() == target:
-            return value
-    return None
 
 
 # Allowed content types for HTML documents and structured feeds. Kept as an
@@ -79,6 +74,8 @@ class FetchStep:
         sitemap_lastmods: Mapping[str, str] | None = None,
         max_age_days: int = 0,
         run_fingerprint: dict[str, object] | None = None,
+        detect_soft_404: bool = True,
+        robots_checker: "RobotsChecker | None" = None,
     ) -> None:
         """
         Initialize the fetch step.
@@ -108,6 +105,11 @@ class FetchStep:
                 a server check. 0 disables lastmod skipping.
             run_fingerprint: Cache entries from another configuration are not
                 skipped, since their saved output would not match this run.
+            detect_soft_404: Probe each crawled host once with a random path
+                and skip 200 pages matching its "not found" page as
+                ``SkipReason.SOFT_404``. Active only with ``robots_checker``:
+                without a robots check no probe is ever sent.
+            robots_checker: robots.txt checker used to clear the soft-404 probe.
         """
         self._client = http_client
         self._validate_content_type = validate_content_type
@@ -120,6 +122,18 @@ class FetchStep:
         self._sitemap_lastmods = sitemap_lastmods
         self._max_age_days = max_age_days
         self._run_fingerprint = run_fingerprint
+        self._robots_checker = robots_checker
+        self.soft_404: Soft404Detector | None = (
+            Soft404Detector(http_client, self._probe_robots_allowed) if detect_soft_404 else None
+        )
+
+    def _soft_404_enabled(self) -> bool:
+        """Probing needs a robots check; without one no probe is ever sent."""
+        return self.soft_404 is not None and self._robots_checker is not None
+
+    def _probe_robots_allowed(self, url: str) -> bool:
+        """robots.txt gate for the soft-404 probe; False when no checker is known."""
+        return self._robots_checker is not None and bool(self._robots_checker.is_allowed(url))
 
     def _lastmod_unchanged(self, url: str) -> bool:
         """True when the sitemap date proves the saved page needs no request."""
@@ -146,16 +160,13 @@ class FetchStep:
             return False
         return age < timedelta(days=self._max_age_days)
 
+    @staticmethod
+    def _is_html(content_type: str | None) -> bool:
+        base_type = (content_type or "").split(";", 1)[0].strip().casefold()
+        return base_type in {"text/html", "application/xhtml+xml"}
+
     def _is_valid_content_type(self, content_type: str) -> bool:
-        """
-        Check if content type is allowed.
-
-        Args:
-            content_type: Content-Type header value
-
-        Returns:
-            True if content type is allowed, False otherwise
-        """
+        """Check if content type is allowed."""
         base_type = content_type.split(";", 1)[0].strip().casefold()
         return (
             is_allowed_document_content_type(content_type) or base_type in self._allowed_remote_document_types
@@ -349,8 +360,33 @@ class FetchStep:
                         )
                     return ctx
 
+            if self.soft_404 is not None and self._soft_404_enabled():
+                soft_404_reason = await self.soft_404.check(url, response)
+                if soft_404_reason:
+                    ctx.mark_skipped(soft_404_reason, SkipReason.SOFT_404)
+                    logger.info(f"Skipping {url}: {soft_404_reason}")
+                    if emit:
+                        emit(
+                            FetchEvent(
+                                type=EventType.FETCH_SKIPPED,
+                                url=url,
+                                status_code=response.status_code,
+                                message=f"Skipped: {soft_404_reason}",
+                                skip_reason=SkipReason.SOFT_404,
+                            )
+                        )
+                    return ctx
+
             # Store content
             ctx.html = response.content
+
+            # Record (never fetch) an advertised same-host markdown mirror.
+            # Kept out of frontmatter, so content hashes do not change.
+            if self._is_html(response.content_type):
+                page_url = response.url if isinstance(response.url, str) and response.url else url
+                mirror = find_markdown_mirror(response.content, response.headers, page_url)
+                if mirror:
+                    ctx.metadata["markdown_mirror"] = mirror
 
             if self._capture_raw:
                 # Snapshot the exact fetched bytes and full header map now:
@@ -364,6 +400,12 @@ class FetchStep:
             # Look up by canonical lowercase to stay robust.
             ctx.etag = _header_get(response.headers, "etag")
             ctx.last_modified = _header_get(response.headers, "last-modified")
+            # Dates for record freshness (docpull.freshness): server and sitemap claims.
+            if ctx.last_modified:
+                ctx.metadata["http_last_modified"] = ctx.last_modified
+            sitemap_lastmod = (self._sitemap_lastmods or {}).get(url)
+            if sitemap_lastmod:
+                ctx.metadata["sitemap_lastmod"] = sitemap_lastmod
 
             logger.debug(f"Fetched {url}: {len(response.content)} bytes")
 

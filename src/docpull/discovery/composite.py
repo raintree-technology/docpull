@@ -3,6 +3,7 @@
 import logging
 from collections.abc import AsyncIterator
 
+from .agent_files import AgentFilesDiscoverer
 from .crawler import LinkCrawler
 from .filters import SeenUrlTracker
 from .sitemap import SitemapDiscoverer
@@ -38,6 +39,9 @@ class CompositeDiscoverer:
         sitemap_discoverer: SitemapDiscoverer,
         link_crawler: LinkCrawler | None = None,
         fallback_threshold: int = 5,
+        *,
+        agent_files: bool = True,
+        agent_files_discoverer: AgentFilesDiscoverer | None = None,
     ):
         """
         Initialize the composite discoverer.
@@ -46,13 +50,47 @@ class CompositeDiscoverer:
             sitemap_discoverer: Sitemap-based discovery
             link_crawler: Optional crawler for fallback (if None, no fallback)
             fallback_threshold: Minimum URLs from sitemap before skipping crawl
+            agent_files: Also seed from ``llms.txt`` and
+                ``/.well-known/ai-catalog.json`` (``crawl.agent_files``).
+            agent_files_discoverer: Explicit agent-file discoverer. When omitted
+                and ``agent_files`` is on, one is built from the sitemap
+                discoverer's own client, validator, robots checker and filter.
         """
         self._sitemap = sitemap_discoverer
         self._crawler = link_crawler
         self._fallback_threshold = fallback_threshold
+        self._agent_files: AgentFilesDiscoverer | None = None
+        if agent_files:
+            self._agent_files = agent_files_discoverer or (
+                sitemap_discoverer.agent_files_discoverer()
+                if isinstance(sitemap_discoverer, SitemapDiscoverer)
+                else None
+            )
         self._seen = SeenUrlTracker()
+        # URLs the sitemap phase yielded in the last run (None before a run).
+        self.sitemap_url_count: int | None = None
         # True only after a run whose URL list came whole from readable sitemaps.
         self.complete = False
+
+    def signals(self) -> dict[str, bool | None]:
+        """What the last run learned about the site's discovery files.
+
+        ``None`` means unknown: the phase did not run or the request failed.
+        """
+        sitemap: bool | None = None
+        if self.sitemap_url_count is not None:
+            if self.sitemap_url_count > 0 or getattr(self._sitemap, "sitemap_found", False):
+                sitemap = True
+            elif getattr(self._sitemap, "complete", False):
+                sitemap = False  # every location answered and none was a sitemap
+        agent = self._agent_files
+        if agent is None:
+            return {"sitemap_found": sitemap, "llms_txt": None, "ai_catalog": None}
+        return {
+            "sitemap_found": sitemap,
+            "llms_txt": _agent_file_found(agent, "/llms.txt", "llms.txt"),
+            "ai_catalog": _agent_file_found(agent, "/ai-catalog.json", "ai-catalog"),
+        }
 
     async def discover(
         self,
@@ -77,6 +115,7 @@ class CompositeDiscoverer:
         """
         self._seen.clear()
         self.complete = False
+        self.sitemap_url_count = None
         count = 0
 
         # Phase 1: Sitemap discovery
@@ -92,13 +131,41 @@ class CompositeDiscoverer:
             sitemap_count += 1
 
             if max_urls is not None and count >= max_urls:
+                self.sitemap_url_count = sitemap_count
                 logger.info(f"Discovery complete: {count} URLs from sitemap")
                 return
 
+        self.sitemap_url_count = sitemap_count
         logger.debug(f"Sitemap discovery yielded {sitemap_count} URLs")
         self.complete = getattr(self._sitemap, "complete", False) and sitemap_count >= max(
             1, self._fallback_threshold
         )
+
+        # Phase 1b: agent-file seeds (llms.txt, ai-catalog.json). Extra seeds
+        # only: they never count toward the sitemap threshold, so the decision
+        # to crawl is unchanged (under a page cap they do use up pages first).
+        # An explicit sitemap URL is the chosen, authoritative URL source, so
+        # agent files only seed site and page start URLs.
+        if self._agent_files is not None and not start_url.endswith(".xml"):
+            remaining = max_urls - count if max_urls is not None else None
+            sitemap_found = bool(sitemap_count) or getattr(self._sitemap, "sitemap_found", False)
+            async for url in self._agent_files.discover(start_url, max_urls=remaining):
+                # llms.txt often links a Markdown mirror of each HTML page; when
+                # the sitemap or an earlier seed has the page, the mirror would
+                # only be a second copy with a different hash.
+                html_form = _html_form(url)
+                if html_form is not None and (sitemap_found or html_form in self._seen):
+                    continue
+                if not self._seen.add(url):
+                    continue
+                yield url
+                count += 1
+                if max_urls is not None and count >= max_urls:
+                    self.complete = self.complete and self._agent_files.complete
+                    logger.info(f"Discovery complete: {count} URLs (sitemap and agent files)")
+                    return
+            # A listed-but-unreadable agent file makes the URL set partial.
+            self.complete = self.complete and self._agent_files.complete
 
         # Phase 2: Crawl fallback (if enabled and needed)
         if self._crawler is None:
@@ -130,3 +197,23 @@ class CompositeDiscoverer:
                 break
 
         logger.info(f"Discovery complete: {count} total URLs")
+
+
+def _agent_file_found(discoverer: AgentFilesDiscoverer, suffix: str, source: str) -> bool | None:
+    """True when the file was read, False on 404/410, else unknown."""
+    if source in discoverer.files_found:
+        return True
+    statuses = [status for url, status in discoverer.file_status.items() if url.endswith(suffix)]
+    if statuses and all(status in (404, 410) for status in statuses):
+        return False
+    return None
+
+
+def _html_form(url: str) -> str | None:
+    """The HTML page a Markdown mirror URL (``/x.md``, ``/x/index.md``) stands for."""
+    path_end = len(url.split("?", 1)[0].split("#", 1)[0])
+    base = url[:path_end]
+    for suffix in ("/index.md", "/index.mdx", ".md", ".mdx"):
+        if base.lower().endswith(suffix):
+            return base[: -len(suffix)] or None
+    return None

@@ -12,6 +12,8 @@ from urllib.parse import quote
 
 import yaml
 
+from .._jsonutil import decode_body as _decode_response
+from .._jsonutil import first_string as _first_string
 from .._jsonutil import slugify
 from .._jsonutil import string_list as _string_list
 from ..conversion.chunking import TokenCounter, chunk_markdown
@@ -207,19 +209,6 @@ async def _read_remote_source_async(url: str) -> str:
     if len(response.content) > MAX_OPENAPI_BYTES:
         raise ContextPackError(f"OpenAPI source exceeds {MAX_OPENAPI_BYTES} bytes: {url}")
     return _decode_response(response.content, response.content_type)
-
-
-def _decode_response(body: bytes, content_type: str) -> str:
-    encoding = "utf-8"
-    for part in content_type.split(";"):
-        stripped = part.strip()
-        if stripped.lower().startswith("charset="):
-            encoding = stripped.split("=", 1)[1].strip().strip("\"'") or encoding
-            break
-    try:
-        return body.decode(encoding)
-    except (LookupError, UnicodeDecodeError):
-        return body.decode("utf-8", errors="replace")
 
 
 def _parse_openapi(text: str, *, source: str) -> dict[str, Any]:
@@ -458,13 +447,6 @@ def _spec_title(spec: dict[str, Any]) -> str:
 
 def _spec_version(spec: dict[str, Any]) -> str | None:
     return _first_string(spec.get("openapi"), spec.get("swagger"))
-
-
-def _first_string(*values: Any) -> str | None:
-    for value in values:
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    return None
 
 
 def _list_of_dicts(value: Any) -> list[dict[str, Any]]:

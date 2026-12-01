@@ -12,6 +12,8 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from .._jsonutil import optional_int as _optional_int
+from .._jsonutil import stable_id as _stable_id
 from ..pack_reader import PackReadError, load_pack
 
 
@@ -101,14 +103,3 @@ def _optional_str(value: Any) -> str | None:
         return None
     text = str(value)
     return text or None
-
-
-def _optional_int(value: Any) -> int | None:
-    if isinstance(value, bool) or not isinstance(value, int):
-        return None
-    return value
-
-
-def _stable_id(prefix: str, *parts: str) -> str:
-    digest = hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()
-    return f"{prefix}_{digest[:24]}"

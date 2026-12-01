@@ -231,15 +231,7 @@ class UrlValidator:
         return None
 
     def _check_ip_address(self, hostname: str) -> UrlValidationResult | None:
-        """
-        Check if hostname is a private/internal IP address.
-
-        Args:
-            hostname: The hostname to check
-
-        Returns:
-            UrlValidationResult if IP is blocked, None if hostname is not an IP
-        """
+        """Check if hostname is a private/internal IP address."""
         try:
             ip = ipaddress.ip_address(hostname)
             blocked_reason = self._blocked_ip_reason(ip)

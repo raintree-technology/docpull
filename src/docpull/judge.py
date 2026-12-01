@@ -40,7 +40,9 @@ JUDGE_SCHEMA_VERSION = 1
 QA_JUDGE_SCHEMA_VERSION = 1
 JUDGE_MODEL_ENV = "DOCPULL_JUDGE_MODEL"
 JUDGE_API_KEY_ENV = "ANTHROPIC_API_KEY"
-DEFAULT_JUDGE_MODEL = "claude-opus-4-7"
+# One default model id for every BYOK Anthropic call (judge, QA judge, semantic diff).
+DEFAULT_ANTHROPIC_MODEL = "claude-opus-4-7"
+DEFAULT_JUDGE_MODEL = DEFAULT_ANTHROPIC_MODEL
 ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages"
 ANTHROPIC_API_VERSION = "2023-06-01"
 
@@ -456,15 +458,16 @@ class _AnthropicMessagesClient:
     surface and easy injection in tests.
     """
 
-    def __init__(self, *, api_key: str, model: str) -> None:
+    def __init__(self, *, api_key: str, model: str, max_tokens: int = 600) -> None:
         self._api_key = api_key
         self._model = model
+        self._max_tokens = max_tokens
 
     def __call__(self, prompt: str) -> str:
         body = json.dumps(
             {
                 "model": self._model,
-                "max_tokens": 600,
+                "max_tokens": self._max_tokens,
                 "temperature": 0,
                 "messages": [{"role": "user", "content": prompt}],
             }

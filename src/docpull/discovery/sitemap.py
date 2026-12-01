@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 
 from defusedxml import ElementTree
@@ -14,6 +15,9 @@ from ..http.protocols import HttpClient
 from ..security.robots import RobotsChecker
 from ..security.url_validator import UrlValidator
 from .filters import DomainFilter, PatternFilter, SeenUrlTracker
+
+if TYPE_CHECKING:
+    from .agent_files import AgentFilesDiscoverer
 
 logger = logging.getLogger(__name__)
 
@@ -85,22 +89,30 @@ class SitemapDiscoverer:
         # False once a sitemap we were told about could not be read, so callers
         # never read a partial listing as "these pages were removed".
         self.complete = True
+        self.sitemap_found = False
         self._required_sitemaps: set[str] = set()
+
+    def agent_files_discoverer(self) -> AgentFilesDiscoverer:
+        """Build an llms.txt / ai-catalog discoverer sharing this one's guards.
+
+        It uses the same HTTP client, URL validator, robots checker and
+        include/exclude filter, so agent files never widen what may be fetched.
+        """
+        from .agent_files import AgentFilesDiscoverer
+
+        return AgentFilesDiscoverer(
+            http_client=self._client,
+            url_validator=self._validator,
+            pattern_filter=self._filter,
+            robots_checker=self._robots,
+        )
 
     def _is_in_scope(self, url: str) -> bool:
         """Keep sitemap discovery aligned with the crawl origin."""
         return self._domain_filter is None or self._domain_filter.should_include(url)
 
     def _get_sitemaps_from_robots(self, base_url: str) -> list[str]:
-        """
-        Get sitemap URLs from robots.txt.
-
-        Args:
-            base_url: The starting URL
-
-        Returns:
-            List of sitemap URLs from robots.txt (may be empty)
-        """
+        """Get sitemap URLs from robots.txt."""
         if self._robots is None:
             return []
 
@@ -114,15 +126,7 @@ class SitemapDiscoverer:
             return []
 
     def _guess_sitemap_urls(self, base_url: str) -> list[str]:
-        """
-        Guess possible sitemap locations for a URL.
-
-        Args:
-            base_url: The starting URL
-
-        Returns:
-            List of possible sitemap URLs to try
-        """
+        """Guess possible sitemap locations for a URL."""
         parsed = urlparse(base_url)
         base = f"{parsed.scheme}://{parsed.netloc}"
 
@@ -134,15 +138,7 @@ class SitemapDiscoverer:
         ]
 
     async def _fetch_sitemap(self, url: str) -> bytes | None:
-        """
-        Fetch sitemap content with size validation.
-
-        Args:
-            url: Sitemap URL to fetch
-
-        Returns:
-            Sitemap content as bytes, or None if fetch failed
-        """
+        """Fetch sitemap content with size validation."""
         if not self._is_in_scope(url):
             logger.debug(f"Sitemap URL outside crawl scope: {url}")
             return None
@@ -169,15 +165,7 @@ class SitemapDiscoverer:
             return None
 
     def _parse_sitemap(self, content: bytes) -> tuple[list[str], list[str]]:
-        """
-        Parse sitemap XML content.
-
-        Args:
-            content: Raw XML bytes
-
-        Returns:
-            Tuple of (page_urls, sitemap_urls)
-        """
+        """Parse sitemap XML content."""
         page_urls: list[str] = []
         sitemap_urls: list[str] = []
 
@@ -218,17 +206,7 @@ class SitemapDiscoverer:
         depth: int = 0,
         max_urls: int | None = None,
     ) -> AsyncIterator[str]:
-        """
-        Recursively discover URLs from a sitemap.
-
-        Args:
-            sitemap_url: URL of sitemap to process
-            depth: Current recursion depth
-            max_urls: Maximum URLs to yield (None = unlimited)
-
-        Yields:
-            Discovered page URLs
-        """
+        """Recursively discover URLs from a sitemap."""
         if depth > self.MAX_SITEMAP_DEPTH:
             logger.warning(f"Max sitemap depth exceeded at {sitemap_url}")
             return
@@ -247,6 +225,8 @@ class SitemapDiscoverer:
         page_urls, nested_sitemaps = self._parse_sitemap(content)
         if not page_urls and not nested_sitemaps:
             self.complete = False
+        else:
+            self.sitemap_found = True
 
         logger.debug(f"Sitemap {sitemap_url}: {len(page_urls)} URLs, {len(nested_sitemaps)} nested sitemaps")
 
@@ -310,6 +290,8 @@ class SitemapDiscoverer:
         self._domain_filter = DomainFilter(start_url, allow_subdomains=False)
         self.lastmods.clear()
         self.complete = True
+        # A readable sitemap listed URLs or child sitemaps, even if filters dropped them all.
+        self.sitemap_found = False
         self._required_sitemaps = set()
 
         # If URL looks like a sitemap, use it directly

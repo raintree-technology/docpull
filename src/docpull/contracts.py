@@ -15,6 +15,7 @@ from typing import Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from ._fileutil import file_sha256
 from .models.document import DocumentRecord
 from .models.run import RunIdentity
 from .time_utils import utc_now_iso
@@ -553,14 +554,6 @@ def build_workflow_request(
             configuration=options,
         ),
     )
-
-
-def file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def artifact_entries(

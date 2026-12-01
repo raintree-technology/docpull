@@ -183,3 +183,85 @@ def test_add_still_resolves_aliases_urls_and_typed_specs(
     assert main(["add", "npm:react@18.3.1"]) == 0
     assert main(["add", "owner/repo@v1"]) == 0
     assert len(load_project_config(root).sources) == 4
+
+
+def _local_registry(tmp_path: Path, recipes: dict[str, bytes]) -> Path:
+    root = tmp_path / "registry-checkout"
+    versions = {}
+    for version, data in recipes.items():
+        path = root / "packs" / "alpha-docs" / f"{version}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        versions[version] = {
+            "path": f"packs/alpha-docs/{version}.json",
+            "sha256": hashlib.sha256(data).hexdigest(),
+        }
+    index = {"schema_version": 1, "packs": {"alpha-docs": {"latest": max(versions), "versions": versions}}}
+    (root / "index.json").write_text(json.dumps(index), encoding="utf-8")
+    return root
+
+
+def test_ranges_resolve_against_local_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    publisher = _publisher(tmp_path, monkeypatch)
+    recipes = {v: export_recipe(publisher, "alpha-docs", v).canonical() for v in ("1.2.0", "1.4.0", "2.0.0")}
+    root = _local_registry(tmp_path, recipes)
+    assert asyncio.run(fetch_recipe("alpha-docs@^1", str(root))).version == "1.4.0"
+    assert asyncio.run(fetch_recipe("alpha-docs@>=1.3,<2", f"file://{root}")).version == "1.4.0"
+    assert asyncio.run(fetch_recipe("alpha-docs@latest", str(root))).version == "2.0.0"
+    with pytest.raises(RegistryError, match="matching"):
+        asyncio.run(fetch_recipe("alpha-docs@^3", str(root)))
+    with pytest.raises(RegistryError, match="https:// URLs or local"):
+        asyncio.run(fetch_recipe("alpha-docs@^1", "http://insecure.example/"))
+    index = json.loads((root / "index.json").read_text(encoding="utf-8"))
+    index["packs"]["alpha-docs"]["versions"]["1.4.0"]["path"] = "../../outside.json"
+    (root / "index.json").write_text(json.dumps(index), encoding="utf-8")
+    with pytest.raises(RegistryError, match="escapes"):
+        asyncio.run(fetch_recipe("alpha-docs@1.4.0", str(root)))
+
+
+def test_registry_install_cli_pins_resolved_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    publisher = _publisher(tmp_path, monkeypatch)
+    root = _local_registry(tmp_path, {"1.4.0": export_recipe(publisher, "alpha-docs", "1.4.0").canonical()})
+    consumer = tmp_path / "consumer"
+    init_project(name="consumer", root=consumer)
+    monkeypatch.chdir(consumer)
+    assert main(["registry", "install", "alpha-docs@^1", "--registry", str(root)]) == 0
+    assert "Resolved alpha-docs@^1 to alpha-docs@1.4.0" in capsys.readouterr().out
+    assert verify_recipe(consumer, "alpha-docs@1.4.0")["matched"] == 2
+
+
+def test_signed_index_is_required_when_a_key_is_configured(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("cryptography")
+    import base64
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    publisher = _publisher(tmp_path, monkeypatch)
+    root = _local_registry(tmp_path, {"1.0.0": export_recipe(publisher, "alpha-docs", "1.0.0").canonical()})
+    key = Ed25519PrivateKey.generate()
+    key_path = tmp_path / "signing.pem"
+    key_path.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+        )
+    )
+    public = base64.b64encode(
+        key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    ).decode()
+    monkeypatch.setenv(registry.REGISTRY_PUBLIC_KEY_ENV, public)
+    with pytest.raises(RegistryError, match="unsigned"):
+        asyncio.run(fetch_recipe("alpha-docs@1.0.0", str(root)))
+
+    assert main(["registry", "sign", str(root / "index.json"), "--key", str(key_path)]) == 0
+    assert asyncio.run(fetch_recipe("alpha-docs@1.0.0", str(root))).version == "1.0.0"
+
+    (root / "index.json").write_text(
+        (root / "index.json").read_text(encoding="utf-8") + " ", encoding="utf-8"
+    )
+    with pytest.raises(RegistryError, match="does not verify"):
+        asyncio.run(fetch_recipe("alpha-docs@1.0.0", str(root)))

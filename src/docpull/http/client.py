@@ -22,14 +22,6 @@ from ..security.url_validator import UrlValidator
 from .protocols import HttpResponse
 from .rate_limiter import AdaptiveRateLimiter, PerHostRateLimiter
 
-# Better encoding detection (charset-normalizer is an aiohttp dependency)
-try:
-    from charset_normalizer import from_bytes as detect_encoding
-
-    CHARSET_NORMALIZER_AVAILABLE = True
-except ImportError:
-    CHARSET_NORMALIZER_AVAILABLE = False
-
 logger = logging.getLogger(__name__)
 
 _NATIVE_PROXY_SCHEMES = frozenset({"http", "https"})
@@ -117,7 +109,6 @@ class AsyncHttpClient:
     _CRLF_RE = re.compile(r"[\r\n\x00]")
 
     MAX_CONTENT_SIZE = 50 * 1024 * 1024  # 50 MB
-    MAX_DOWNLOAD_TIME = 300  # 5 minutes
     MAX_REDIRECTS = 10
 
     # Status codes that warrant a retry
@@ -426,66 +417,11 @@ class AsyncHttpClient:
             self._session = None
 
     def _calculate_retry_delay(self, attempt: int) -> float:
-        """
-        Calculate delay for exponential backoff with jitter.
-
-        Args:
-            attempt: Current attempt number (0-indexed)
-
-        Returns:
-            Delay in seconds
-        """
+        """Calculate delay for exponential backoff with jitter."""
         # Exponential backoff: base * (2 ^ attempt) + random jitter
         delay: float = self._retry_base_delay * (2**attempt)
         jitter: float = secrets.randbits(24) / float(1 << 24)
         return delay + jitter
-
-    def _decode_content(self, content: bytes, content_type: str) -> str:
-        """
-        Decode content with intelligent encoding detection.
-
-        Fallback chain:
-        1. Content-Type header charset
-        2. charset-normalizer detection
-        3. UTF-8 with replacement
-
-        Args:
-            content: Raw bytes content
-            content_type: Content-Type header value
-
-        Returns:
-            Decoded string
-        """
-        # First, try to get encoding from Content-Type header
-        encoding = None
-        if content_type:
-            for part in content_type.split(";"):
-                part = part.strip()
-                if part.lower().startswith("charset="):
-                    encoding = part.split("=", 1)[1].strip().strip("\"'")
-                    break
-
-        # Try declared encoding first
-        if encoding:
-            try:
-                return content.decode(encoding)
-            except (UnicodeDecodeError, LookupError):
-                logger.debug(f"Failed to decode with declared encoding: {encoding}")
-
-        # Use charset-normalizer for better detection
-        if CHARSET_NORMALIZER_AVAILABLE:
-            try:
-                result = detect_encoding(content)
-                if result:
-                    best_match = result.best()
-                    if best_match:
-                        logger.debug(f"Detected encoding: {best_match.encoding}")
-                        return str(best_match)
-            except Exception as e:
-                logger.debug(f"Encoding detection failed: {e}")
-
-        # Final fallback: UTF-8 with replacement
-        return content.decode("utf-8", errors="replace")
 
     async def get(
         self,

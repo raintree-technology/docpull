@@ -15,7 +15,8 @@ from rich.markup import escape
 
 from ._jsonutil import dict_value as _dict_value
 from ._jsonutil import list_value as _list_value
-from ._jsonutil import read_json
+from ._jsonutil import optional_int as _optional_int
+from ._jsonutil import read_json, read_ndjson, write_json
 from .basis import DEFAULT_MIN_SUPPORTED_RATIO, BasisError, basis_report, read_basis
 from .eval_grade import EvalGradeError, freshdocs_bench, generate_eval_pack, prepare_eval_grade_pack
 from .local_workflows import LocalWorkflowError, audit_pack
@@ -31,7 +32,6 @@ DEFAULT_MIN_BASIS_SUPPORTED_RATIO = DEFAULT_MIN_SUPPORTED_RATIO
 RIGHTS_FIELDS = ("eval_generation", "redistribution", "model_training")
 
 GateStatus = Literal["pass", "fail", "warn", "skip"]
-TargetMode = Literal["project", "pack"]
 
 
 class ContextCIError(RuntimeError):
@@ -48,6 +48,9 @@ class CIThresholds:
     fail_on_medium_coverage: bool = False
     max_age_days: int | None = None
     require_rights: tuple[str, ...] = ()
+    citations: tuple[str, ...] = ()
+    max_stale_citations: int = 0
+    citation_semantic: bool = False
 
 
 def run_context_ci_cli(argv: list[str] | None = None) -> int:
@@ -89,8 +92,32 @@ def run_context_ci_cli(argv: list[str] | None = None) -> int:
         type=int,
         help="Warn/fail when fetched_at metadata is older than N days",
     )
+    parser.add_argument(
+        "--citations",
+        action="append",
+        default=[],
+        help="Saved query results or basis file to check for stale citations. Repeat as needed.",
+    )
+    parser.add_argument(
+        "--max-stale-citations", type=int, help="Allowed stale, contradicted or broken citations"
+    )
+    parser.add_argument(
+        "--citation-semantic",
+        action="store_true",
+        help="Check saved citations with a local embedding model too (needs docpull[vectors])",
+    )
     parser.add_argument("--json", action="store_true", dest="json_output", help="Print report JSON")
+    parser.add_argument(
+        "--comment-out",
+        type=Path,
+        help="Write a pull-request comment (Markdown) summarizing changed citations and failed gates",
+    )
+    from .run_outputs import add_output_arguments, emit_run_outputs
+
+    add_output_arguments(parser)
     args = parser.parse_args(argv)
+    if args.max_stale_citations is not None and args.max_stale_citations < 0:
+        parser.error("--max-stale-citations must be zero or more")
 
     console = Console()
     try:
@@ -108,11 +135,18 @@ def run_context_ci_cli(argv: list[str] | None = None) -> int:
                 "min_freshdocs_pass_rate": args.min_freshdocs_pass_rate,
                 "max_age_days": args.max_age_days,
                 "require_rights": tuple(args.require_rights or ()),
+                "citations": tuple(str(Path(item).resolve()) for item in args.citations or ()),
+                "max_stale_citations": args.max_stale_citations,
+                "citation_semantic": args.citation_semantic,
             },
         )
     except ContextCIError as err:
         console.print("[red]Context CI error:[/red] " + escape(str(err)))
         return 1
+    emit_run_outputs("ci", payload, metrics_out=args.metrics_out, events_out=args.events_out)
+    if args.comment_out:
+        args.comment_out.parent.mkdir(parents=True, exist_ok=True)
+        args.comment_out.write_text(pr_comment_markdown(payload), encoding="utf-8")
 
     if args.json_output:
         console.print_json(data=payload)
@@ -206,6 +240,7 @@ def run_context_ci(
         )
     )
     gates.append(_context_predictions_gate(pack_dir, predictions_path, thresholds, grader=prediction_grader))
+    gates.append(_citation_impact_gate(target, pack_dir, thresholds))
 
     if sync_payload:
         gates.append(_gate("project_sync", "pass", "Project sync completed before CI.", details=sync_payload))
@@ -300,6 +335,10 @@ def _resolve_thresholds(
             config_fields = set(project_config.ci.model_fields_set)
 
     require_rights = tuple(cli.get("require_rights") or config_values.get("require_rights") or ())
+    citations = tuple(cli.get("citations") or ())
+    if not citations and config_values.get("citations"):
+        base = Path(target.get("project_root") or target["input_path"])
+        citations = tuple(str(base / item) for item in config_values["citations"])
     config_context_pass_rate = (
         config_values.get("min_context_pass_rate") if "min_context_pass_rate" in config_fields else None
     )
@@ -338,6 +377,11 @@ def _resolve_thresholds(
             _coalesce(cli.get("max_age_days"), config_values.get("max_age_days"), None)
         ),
         require_rights=require_rights,
+        citations=citations,
+        max_stale_citations=int(
+            _coalesce(cli.get("max_stale_citations"), config_values.get("max_stale_citations"), 0)
+        ),
+        citation_semantic=bool(cli.get("citation_semantic")),
     )
 
 
@@ -701,6 +745,8 @@ def _build_report(
             "fail_on_medium_coverage": thresholds.fail_on_medium_coverage,
             "max_age_days": thresholds.max_age_days,
             "require_rights": list(thresholds.require_rights),
+            "max_stale_citations": thresholds.max_stale_citations,
+            "citation_semantic": thresholds.citation_semantic,
         },
         "gates": gates,
         "artifacts": {
@@ -763,6 +809,124 @@ def _ci_markdown(payload: dict[str, Any]) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
+PR_COMMENT_MARKER = "<!-- docpull-context-ci -->"
+_PR_COMMENT_MAX_ITEMS = 20
+
+
+def _md_cell(value: Any) -> str:
+    return str(value).replace("|", "\\|").replace("\n", " ").strip()
+
+
+def pr_comment_markdown(payload: dict[str, Any]) -> str:
+    """Render a CI report as a pull-request comment, led by changed citations."""
+    gates = [g for g in payload.get("gates", []) if isinstance(g, dict)]
+    impact_gate = next((g for g in gates if g.get("name") == "citation_impact"), None)
+    details = _dict_value(impact_gate.get("details")) if impact_gate else {}
+    changed = sum(int(details.get(key) or 0) for key in ("stale", "contradicted", "broken"))
+    passed = bool(payload.get("passed"))
+    if impact_gate and impact_gate.get("status") != "skip":
+        noun = "cited claim" if changed == 1 else "cited claims"
+        headline = f"{changed} {noun} changed upstream" if changed else "All saved citations still hold"
+    else:
+        headline = "Context CI passed" if passed else "Context CI failed"
+    icon = "✅" if passed else "❌"
+    lines = [PR_COMMENT_MARKER, f"### {icon} DocPull: {headline}", ""]
+    if impact_gate and details.get("total"):
+        lines.append(
+            "Citations: "
+            + ", ".join(
+                f"{details.get(k, 0)} {k}" for k in ("valid", "reworded", "stale", "contradicted", "broken")
+            )
+            + f" of {details['total']}."
+        )
+        lines.append("")
+        impact_path = Path(str(payload.get("pack_dir") or "")) / "impact.json"
+        items: list[dict[str, Any]] = []
+        if impact_path.is_file():
+            try:
+                loaded = json.loads(impact_path.read_text(encoding="utf-8"))
+                items = [
+                    i
+                    for i in loaded.get("items", [])
+                    if isinstance(i, dict) and i.get("status") not in {"valid", "reworded"}
+                ]
+            except (OSError, ValueError, AttributeError):
+                items = []
+        if items:
+            lines += ["| Status | Source | Why |", "| --- | --- | --- |"]
+            for item in items[:_PR_COMMENT_MAX_ITEMS]:
+                label = item.get("url") or item.get("claim_path") or item.get("id") or ""
+                why = str(item.get("reason") or "")
+                if item.get("status") == "contradicted":
+                    was, now = json.dumps(item.get("old_values")), json.dumps(item.get("new_values"))
+                    why += f" (was {was}, now {now})"
+                lines.append(f"| {_md_cell(item.get('status'))} | {_md_cell(label)} | {_md_cell(why)} |")
+            if len(items) > _PR_COMMENT_MAX_ITEMS:
+                lines.append(f"\n{len(items) - _PR_COMMENT_MAX_ITEMS} more in `impact.json`.")
+            lines.append("")
+    problems = [g for g in gates if g.get("status") in {"fail", "warn"} and g is not impact_gate]
+    if problems:
+        lines += ["| Gate | Status | Detail |", "| --- | --- | --- |"]
+        lines += [
+            f"| `{_md_cell(g.get('name'))}` | {_md_cell(g.get('status'))} | {_md_cell(g.get('message'))} |"
+            for g in problems
+        ]
+        lines.append("")
+    summary = _dict_value(payload.get("summary"))
+    lines.append(
+        f"<sub>{summary.get('pass_count', 0)} pass, {summary.get('warn_count', 0)} warn, "
+        f"{summary.get('fail_count', 0)} fail, {summary.get('skip_count', 0)} skip"
+        + (
+            f" · run `{_md_cell(_dict_value(payload.get('project')).get('latest_run_id'))}`"
+            if payload.get("project")
+            else ""
+        )
+        + "</sub>"
+    )
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def _citation_impact_gate(target: dict[str, Any], pack_dir: Path, thresholds: CIThresholds) -> dict[str, Any]:
+    if not thresholds.citations:
+        return _gate("citation_impact", "skip", "No saved citations configured.")
+    from .impact import IMPACT_STATUSES, ImpactError, citation_impact
+
+    citation_paths = [Path(item) for item in thresholds.citations]
+    try:
+        if target["mode"] == "project":
+            payload = citation_impact(
+                citation_paths,
+                root=Path(target["project_root"]),
+                run_id=target.get("latest_run_id"),
+                semantic=thresholds.citation_semantic,
+            )
+        else:
+            payload = citation_impact(
+                citation_paths, pack_dir=pack_dir, semantic=thresholds.citation_semantic
+            )
+    except ImpactError as err:
+        return _gate("citation_impact", "fail", str(err))
+    write_json(pack_dir / "impact.json", payload)
+    summary = payload["summary"]
+    # ``reworded`` citations still hold; only stale, contradicted and broken ones count.
+    bad = sum(int(summary.get(key) or 0) for key in ("stale", "contradicted", "broken"))
+    status: GateStatus = "pass" if bad <= thresholds.max_stale_citations else "fail"
+    message = (
+        f"{bad} of {summary['total']} saved citations are stale, contradicted or broken."
+        if bad
+        else f"All {summary['total']} saved citations still hold."
+    )
+    return _gate(
+        "citation_impact",
+        status,
+        message,
+        value=bad,
+        threshold=thresholds.max_stale_citations,
+        details={k: summary.get(k, 0) for k in (*IMPACT_STATUSES, "total")},
+        artifacts={"impact": "impact.json"},
+    )
+
+
 def _gate(
     name: str,
     status: GateStatus,
@@ -789,23 +953,6 @@ def _gate(
     return payload
 
 
-def _read_ndjson(path: Path) -> list[dict[str, Any]]:
-    if not path.exists():
-        raise ContextCIError(f"Missing required file: {path}")
-    records: list[dict[str, Any]] = []
-    for index, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-        if not line.strip():
-            continue
-        try:
-            value = json.loads(line)
-        except json.JSONDecodeError as err:
-            raise ContextCIError(f"Invalid NDJSON in {path} line {index}: {err}") from err
-        if not isinstance(value, dict):
-            raise ContextCIError(f"Invalid NDJSON in {path} line {index}: expected object")
-        records.append(value)
-    return records
-
-
 _read_json = partial(read_json, error=ContextCIError, required=False)
 
 
@@ -816,16 +963,12 @@ def _read_manifest_count(pack_dir: Path) -> int | None:
     return _optional_int(manifest.get("document_count"))
 
 
-def _optional_int(value: Any) -> int | None:
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value
-    return None
-
-
 def _coalesce(*values: Any) -> Any:
     for value in values:
         if value is not None:
             return value
     return None
+
+
+def _read_ndjson(path: Path) -> list[dict[str, Any]]:
+    return read_ndjson(path, error=ContextCIError)

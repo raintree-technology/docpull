@@ -32,7 +32,10 @@ checked pack. The v1 gates are:
 - rights metadata warns by default, or fails when `--require-rights` is used;
 - evidence basis quality warns by default and fails under `--strict` or with
   prediction grading when claims are unsupported, low-confidence, or missing;
-- context prediction pass rate is checked when `--predictions` is provided.
+- context prediction pass rate is checked when `--predictions` is provided;
+- saved citations still hold (`citation_impact`) when `ci.citations` or
+  `--citations` names query results or basis files. It writes `impact.json` and
+  fails when more than `max_stale_citations` (default `0`) are stale or broken.
 
 Optional project config:
 
@@ -46,27 +49,59 @@ ci:
   max_age_days: 14
   require_rights:
     - eval_generation
+  citations:
+    - evidence/answers.json
+  max_stale_citations: 0
 ```
 
+For dashboards, `docpull ci --metrics-out ci.prom --events-out events.jsonl`
+writes Prometheus text gauges (one per summary field and gate) and appends one
+JSON event per run. `docpull sync` and `docpull monitor run` take the same flags.
+
 ## GitHub Actions
+
+The repository ships a composite action. It installs DocPull, runs `docpull ci`,
+writes the result to the job summary, keeps one sticky comment on the pull
+request, and fails the job when a hard gate fails:
 
 ```yaml
 name: Context CI
 on:
   pull_request:
-  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
 
 jobs:
   context:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: raintree-technology/docpull@v6.11.0
         with:
-          python-version: "3.11"
-      - run: pip install docpull
-      - run: docpull ci --prepare
+          args: --prepare --citations evidence/answers.json
 ```
+
+The comment leads with saved citations: "2 cited claims changed upstream",
+then a table of stale, contradicted, and broken citations with the old and new
+values, then any other failed or warning gates.
+
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `path` | `.` | Project root or pack directory. |
+| `docpull-version` | `6.11.0` | PyPI version to install. |
+| `extras` | empty | Extras such as `vectors` for `--citation-semantic`. |
+| `sync` | `false` | Refetch sources first (`docpull ci --sync`). |
+| `args` | empty | Extra `docpull ci` arguments. |
+| `comment` | `true` | Post or update the PR comment. |
+| `fail-on-gate` | `true` | Fail the job on a hard gate. |
+
+Outputs: `passed` (`true` or `false`) and `comment-file`. Outside the action,
+`docpull ci --comment-out comment.md` renders the same Markdown.
+
+A scheduled job with `sync: true` refetches upstream and reports which saved
+citations broke since the last lock.
 
 The same workflow is checked in at
 [`docs/examples/context-ci-github-action.yml`](examples/context-ci-github-action.yml).

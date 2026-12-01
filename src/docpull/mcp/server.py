@@ -20,12 +20,15 @@ Read-only:
 - ``pack_entities(pack_dir, limit?, required_domains?)`` — extract cited entities.
 - ``pack_search(pack_dir, query, limit?, required_domains?)`` — search pack records.
 - ``context_query(query, project_roots?, max_tokens?, versions?, ...)`` — query locked evidence offline.
+- ``context_impact(citations, project_root?, run_id?, pack_dir?, semantic?)`` — check saved citations.
 - ``pack_brief(pack_dir, objective?, ...)`` — generate a cited local research brief.
 - ``graph_status(pack_dir)`` — report whether local graph artifacts are current.
 - ``graph_query(pack_dir, query, limit?)`` — search graph nodes and cited edge evidence.
 - ``graph_neighbors(pack_dir, entity, limit?)`` — list cited graph neighbors for an entity.
 - ``validate_policy(policy_path)`` — validate a source policy file.
 - ``serve_pack_status(pack_dir)`` — inspect local pack-server health.
+- ``project_status(project_root?)``: report project sources, lock state, and the latest run.
+- ``project_outdated(project_root?, sources?, full?)``: compare live sources with the locked run.
 
 Write:
 - ``ensure_docs(source, force?)`` — fetch (or refresh) a named source alias.
@@ -35,14 +38,27 @@ Write:
 - ``export_pack(pack_dir, format, output)`` — export a pack to agent/RAG formats.
 - ``add_source(name, url, ...)`` — add or update a user source alias.
 - ``remove_source(name, delete_cache?)`` — remove a user source alias.
+- ``project_install(project_root?, mode?, artifact_dir?)``: validate dependencies and write the lockfile.
+- ``project_sync(project_root?, sources?, run_id?, dry_run?)``: fetch project sources into a new run.
+- ``project_update(project_root?, sources?, run_id?, dry_run?)``: refetch sources and move the lock.
+
+Project write tools (``project_install``, ``project_sync``, ``project_update``) are
+refused unless the server starts with ``--allow-project-writes`` or
+``DOCPULL_MCP_ALLOW_PROJECT_WRITES=1``.
+
+``--toolset core|packs|project|all`` (or ``DOCPULL_MCP_TOOLSET``) limits which tools are
+listed and callable; the default is ``all``. ``--transport http`` serves the same server
+over Streamable HTTP at ``/mcp`` on 127.0.0.1, with Host and Origin checks and no auth.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import ipaddress
 import json
 import logging
+import os
 import sys
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -59,7 +75,14 @@ from ..accounting import (
     paid_action_blocked,
 )
 from ..export_formats import EXPORT_FORMATS
-from ..surface import PRUNED_MCP_TOOLS
+from ..surface import (
+    MCP_TOOL_TOOLSETS,
+    MCP_TOOLSETS,
+    PRUNED_MCP_TOOLS,
+    McpToolset,
+    mcp_tools_for_toolsets,
+    parse_mcp_toolsets,
+)
 from .tools import (
     ToolResult,
     add_source,
@@ -367,6 +390,17 @@ _PACK_SEARCH_OUTPUT_SCHEMA = {
     "required": ["query", "source_count", "record_count", "result_count", "results", "citations"],
 }
 
+_CONTEXT_IMPACT_OUTPUT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "schema_version": {"type": "integer"},
+        "target": {"type": "object"},
+        "summary": {"type": "object"},
+        "items": {"type": "array", "items": {"type": "object"}},
+    },
+    "required": ["schema_version", "summary", "items"],
+}
+
 _CONTEXT_QUERY_OUTPUT_SCHEMA = {
     "type": "object",
     "properties": {
@@ -376,8 +410,111 @@ _CONTEXT_QUERY_OUTPUT_SCHEMA = {
         "budget": {"type": "object"},
         "results": {"type": "array", "items": {"type": "object"}},
         "omitted_passages": {"type": "integer"},
+        "conflicts": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "term": {"type": "string"},
+                    "values": {"type": "array", "items": {"type": "object"}},
+                    "reason": {"type": "string"},
+                },
+                "required": ["term", "values", "reason"],
+            },
+        },
+        "conflicts_omitted": {"type": "integer"},
+        "retrieval": {"type": "object"},
+        "withheld": {
+            "type": "object",
+            "properties": {
+                "reason": {"const": "prompt_injection"},
+                "passages": {"type": "integer"},
+                "patterns": {"type": "object", "additionalProperties": {"type": "integer"}},
+            },
+            "required": ["reason", "passages", "patterns"],
+        },
     },
     "required": ["schema_version", "status", "reason", "budget", "results", "omitted_passages"],
+}
+
+_PROJECT_STATUS_OUTPUT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "schema_version": {"type": "integer"},
+        "project": {"type": "string"},
+        "project_root": {"type": "string"},
+        "last_run_id": {"type": ["string", "null"]},
+        "last_run_at": {"type": ["string", "null"]},
+        "source_count": {"type": "integer"},
+        "sources": {"type": "array", "items": {"type": "object"}},
+        "document_count": {"type": "integer"},
+        "changed_since_previous_run": {"type": "integer"},
+        "failed_url_count": {"type": "integer"},
+        "lock": {"type": "object"},
+    },
+    "required": ["schema_version", "project", "project_root", "source_count", "sources", "lock"],
+}
+
+_PROJECT_OUTDATED_OUTPUT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "schema_version": {"type": "integer"},
+        "project": {"type": "string"},
+        "locked_run_id": {"type": ["string", "null"]},
+        "mode": {"enum": ["probe", "full"]},
+        "summary": {"type": "object"},
+        "sources": {"type": "array", "items": {"type": "object"}},
+    },
+    "required": ["schema_version", "project", "mode", "summary", "sources"],
+}
+
+_PROJECT_INSTALL_OUTPUT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "schema_version": {"type": "integer"},
+        "project": {"type": "string"},
+        "source_count": {"type": "integer"},
+        "sources": {"type": "array", "items": {"type": "object"}},
+        "lockfile": {"type": "string"},
+        "validated_existing_lock": {"type": "boolean"},
+        "frozen": {"type": "boolean"},
+        "run_id": {"type": "string"},
+        "sync": {"type": "object"},
+    },
+    "required": ["schema_version", "project", "source_count", "lockfile"],
+}
+
+_PROJECT_RUN_OUTPUT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "schema_version": {"type": "integer"},
+        "project": {"type": "string"},
+        "run_id": {"type": "string"},
+        "status": {"type": "string"},
+        "complete": {"type": "boolean"},
+        "summary": {"type": "object"},
+        "context_lock": {"type": "string"},
+        "context_lock_hash": {"type": "string"},
+    },
+    "required": ["schema_version", "project", "run_id", "status", "summary"],
+}
+
+_PROJECT_ROOT_INPUT: dict[str, Any] = {
+    "project_root": {
+        "type": "string",
+        "description": "Project directory (or a child of it); defaults to the server working directory",
+    },
+}
+
+_PROJECT_RUN_INPUT: dict[str, Any] = {
+    **_PROJECT_ROOT_INPUT,
+    "sources": {
+        "type": "array",
+        "items": {"type": "string"},
+        "description": "Source names to fetch; all sources when omitted",
+    },
+    "run_id": {"type": "string"},
+    "dry_run": {"type": "boolean", "default": False},
 }
 
 _PACK_PREPARE_OUTPUT_SCHEMA = {
@@ -650,6 +787,30 @@ def _coerce_int(value: Any, *, name: str, default: int) -> int:
     raise ValueError(f"'{name}' must be an integer, got {type(value).__name__}")
 
 
+def _optional_str(arguments: dict[str, Any], key: str) -> str | None:
+    value = arguments.get(key)
+    if value is not None and not isinstance(value, str):
+        raise ValueError(f"'{key}' must be a string")
+    return value
+
+
+def _optional_number(arguments: dict[str, Any], key: str) -> int | float | None:
+    value = arguments.get(key)
+    if value is not None and not isinstance(value, int | float):
+        raise ValueError(f"'{key}' must be a number")
+    return value
+
+
+def _choice_arg(arguments: dict[str, Any], key: str, default: str, choices: tuple[str, ...]) -> str:
+    value = arguments.get(key, default)
+    if value not in choices:
+        listed = (
+            " or ".join(choices) if len(choices) == 2 else ", ".join(choices[:-1]) + f", or {choices[-1]}"
+        )
+        raise ValueError(f"'{key}' must be {listed}")
+    return cast(str, value)
+
+
 def _require_str(arguments: dict[str, Any], key: str) -> str:
     if key not in arguments:
         raise ValueError(f"Missing required argument: '{key}'")
@@ -673,6 +834,167 @@ def _path_arg(arguments: dict[str, Any], key: str, default: str | None = None) -
     if not isinstance(value, str) or not value:
         raise ValueError(f"'{key}' must be a non-empty path string")
     return Path(value)
+
+
+PROJECT_WRITES_ENV = "DOCPULL_MCP_ALLOW_PROJECT_WRITES"
+_PROJECT_TOOLS = frozenset(
+    {"project_status", "project_outdated", "project_install", "project_sync", "project_update"}
+)
+_PROJECT_WRITE_TOOLS = frozenset({"project_install", "project_sync", "project_update"})
+# Set by ``run_mcp_server`` when started with ``--allow-project-writes``.
+_allow_project_writes = False
+
+
+TOOLSET_ENV = "DOCPULL_MCP_TOOLSET"
+# Set by ``run_mcp_server`` from ``--toolset`` or DOCPULL_MCP_TOOLSET. ``all`` keeps every tool.
+_enabled_toolsets: frozenset[McpToolset] = frozenset({"all"})
+
+
+def _tool_enabled(name: str) -> bool:
+    """Return False only for a public tool left out of the selected toolsets."""
+    if name not in MCP_TOOL_TOOLSETS:
+        return True
+    return name in mcp_tools_for_toolsets(_enabled_toolsets)
+
+
+def _disabled_tool_result(name: str) -> ToolResult:
+    selected = ",".join(sorted(_enabled_toolsets))
+    homes = ", ".join(MCP_TOOL_TOOLSETS[name]) or "all"
+    return ToolResult(
+        f"Tool {name} is not enabled: this server runs toolset {selected}. "
+        f"Restart with `docpull mcp --toolset {homes.split(', ')[0]}` "
+        f"(it is in: {homes}) or `--toolset all`.",
+        is_error=True,
+    )
+
+
+def _project_writes_allowed() -> bool:
+    if _allow_project_writes:
+        return True
+    return os.environ.get(PROJECT_WRITES_ENV, "").strip().lower() in {"1", "true", "yes"}
+
+
+def _optional_bool(arguments: dict[str, Any], key: str, default: bool = False) -> bool:
+    value = arguments.get(key)
+    if value is None:
+        return default
+    if not isinstance(value, bool):
+        raise ValueError(f"'{key}' must be a boolean")
+    return value
+
+
+def _project_root_arg(arguments: dict[str, Any]) -> Path | None:
+    value = _optional_str(arguments, "project_root")
+    if value is not None and not value.strip():
+        raise ValueError("'project_root' must be a non-empty path string")
+    return Path(value) if value else None
+
+
+def _project_run_text(label: str, payload: dict[str, Any]) -> str:
+    summary = payload.get("summary") or {}
+    return (
+        f"{label} ({payload.get('status')}): {payload.get('run_id')} "
+        f"docs={summary.get('document_count', 0)} failed={summary.get('failed_count', 0)}"
+    )
+
+
+async def _dispatch_project_tool(name: str, arguments: dict[str, Any]) -> ToolResult:
+    """Run one project lifecycle tool. Writes need an explicit server opt-in."""
+    from ..project import (
+        ProjectError,
+        context_dependency_status,
+        install_project,
+        outdated_project,
+        project_status,
+        sync_project,
+        update_project,
+    )
+
+    root = _project_root_arg(arguments)
+    if name in _PROJECT_WRITE_TOOLS and not _project_writes_allowed():
+        return ToolResult(
+            f"{name} changes project state and is disabled on this server. Restart the server "
+            f"with `docpull mcp --allow-project-writes` or set {PROJECT_WRITES_ENV}=1 to enable "
+            "project_install, project_sync and project_update.",
+            is_error=True,
+        )
+    try:
+        if name == "project_status":
+
+            def _status() -> dict[str, Any]:
+                payload = project_status(root=root)
+                deps = context_dependency_status(root=root)
+                payload["lock"] = {
+                    "lockfile": deps["lockfile"],
+                    "lock_status": deps["lock_status"],
+                    "lock_hash": deps["lock_hash"],
+                    "last_run_status": deps["last_run_status"],
+                }
+                return payload
+
+            status_payload = await asyncio.to_thread(_status)
+            return ToolResult(
+                f"Project {status_payload['project']}: {status_payload['source_count']} sources, "
+                f"lock {status_payload['lock']['lock_status']}, "
+                f"last run {status_payload.get('last_run_id') or 'none'}",
+                data=status_payload,
+            )
+
+        if name == "project_outdated":
+            sources = _string_list_arg(arguments, "sources")
+            full = _optional_bool(arguments, "full")
+            outdated_mode = _choice_arg(
+                arguments, "mode", "full" if full else "probe", ("probe", "sitemap", "full")
+            )
+            if full and outdated_mode != "full":
+                raise ValueError("'full' and 'mode' disagree; pass one of them")
+            max_probes = _coerce_int(arguments.get("max_probes"), name="max_probes", default=200)
+            if not 1 <= max_probes <= 5000:
+                raise ValueError("'max_probes' must be between 1 and 5000")
+            outdated_payload = await asyncio.to_thread(
+                outdated_project, sources or None, mode=outdated_mode, max_probes=max_probes, root=root
+            )
+            counts = ", ".join(f"{key}={value}" for key, value in sorted(outdated_payload["summary"].items()))
+            return ToolResult(
+                f"Outdated check ({outdated_payload['mode']}): {counts or 'no sources'}",
+                data=outdated_payload,
+            )
+
+        if name == "project_install":
+            mode = _choice_arg(arguments, "mode", "validate", ("validate", "sync", "frozen"))
+            artifact_dir = _optional_str(arguments, "artifact_dir")
+            install_payload = await asyncio.to_thread(
+                install_project,
+                sync=mode == "sync",
+                frozen=mode == "frozen",
+                artifact_dir=Path(artifact_dir) if artifact_dir else None,
+                root=root,
+            )
+            return ToolResult(
+                f"Context dependencies installed: {install_payload['source_count']} sources -> "
+                f"{install_payload['lockfile']}",
+                data=install_payload,
+            )
+
+        sources = _string_list_arg(arguments, "sources")
+        run_id = _optional_str(arguments, "run_id")
+        dry_run = _optional_bool(arguments, "dry_run")
+        if name == "project_sync":
+            run_payload = await asyncio.to_thread(
+                sync_project,
+                source_names=sources or None,
+                run_id=run_id,
+                dry_run=dry_run,
+                root=root,
+            )
+            return ToolResult(_project_run_text("Project sync", run_payload), data=run_payload)
+
+        run_payload = await asyncio.to_thread(
+            update_project, sources or None, run_id=run_id, dry_run=dry_run, root=root
+        )
+        return ToolResult(_project_run_text("Project update", run_payload), data=run_payload)
+    except ProjectError as err:
+        return ToolResult(f"Project error: {err}", is_error=True)
 
 
 def _read_accounting_payload(path: Path) -> dict[str, Any] | None:
@@ -715,6 +1037,8 @@ async def _dispatch_tool(
     progress_callback_factory: Callable[[], Awaitable[Any]] | None = None,
 ) -> ToolResult:
     """Run one MCP tool and return the transport-neutral tool result."""
+    if not _tool_enabled(name):
+        return _disabled_tool_result(name)
     try:
         if name in PRUNED_MCP_TOOLS:
             raise ValueError(f"Unknown tool: {name}")
@@ -722,14 +1046,13 @@ async def _dispatch_tool(
         if name == "fetch_url":
             url = _require_str(arguments, "url")
             max_tokens = _coerce_int(arguments.get("max_tokens"), name="max_tokens", default=0)
-            remote_documents = arguments.get("remote_documents", "off")
-            if remote_documents not in {"off", "pdf"}:
-                raise ValueError("'remote_documents' must be off or pdf")
-            remote_document_backend = arguments.get("remote_document_backend", "auto")
-            if remote_document_backend not in {"auto", "pypdf", "pdfplumber", "markitdown", "unstructured"}:
-                raise ValueError(
-                    "'remote_document_backend' must be auto, pypdf, pdfplumber, markitdown, or unstructured"
-                )
+            remote_documents = _choice_arg(arguments, "remote_documents", "off", ("off", "pdf"))
+            remote_document_backend = _choice_arg(
+                arguments,
+                "remote_document_backend",
+                "auto",
+                ("auto", "pypdf", "pdfplumber", "markitdown", "unstructured"),
+            )
             remote_document_timeout_seconds = _coerce_int(
                 arguments.get("remote_document_timeout_seconds"),
                 name="remote_document_timeout_seconds",
@@ -757,9 +1080,7 @@ async def _dispatch_tool(
             timeout_arg = arguments.get("timeout_seconds", 30)
             if not isinstance(timeout_arg, int | float):
                 raise ValueError("'timeout_seconds' must be a number")
-            wait_for = arguments.get("wait_for", "load")
-            if wait_for not in {"load", "domcontentloaded", "networkidle"}:
-                raise ValueError("'wait_for' must be load, domcontentloaded, or networkidle")
+            wait_for = _choice_arg(arguments, "wait_for", "load", ("load", "domcontentloaded", "networkidle"))
             runtime_to_backend = {
                 "local": "agent-browser",
                 "vercel": "vercel-sandbox",
@@ -769,27 +1090,21 @@ async def _dispatch_tool(
             if not isinstance(runtime, str) or runtime not in runtime_to_backend:
                 raise ValueError("'runtime' must be local, vercel, or e2b")
             backend = runtime_to_backend[runtime]
-            cloud_agent_browser_install = arguments.get("cloud_agent_browser_install", "skip")
-            if cloud_agent_browser_install not in {"auto", "skip"}:
-                raise ValueError("'cloud_agent_browser_install' must be auto or skip")
-            cloud_result_transport = arguments.get("cloud_result_transport", "auto")
-            if cloud_result_transport not in {"auto", "stdout", "file"}:
-                raise ValueError("'cloud_result_transport' must be auto, stdout, or file")
-            cloud_max_estimated_cost = arguments.get("cloud_max_estimated_cost_usd")
-            if cloud_max_estimated_cost is not None and not isinstance(cloud_max_estimated_cost, int | float):
-                raise ValueError("'cloud_max_estimated_cost_usd' must be a number")
-            budget_arg = arguments.get("budget")
-            if budget_arg is not None and not isinstance(budget_arg, int | float):
-                raise ValueError("'budget' must be a number")
+            cloud_agent_browser_install = _choice_arg(
+                arguments, "cloud_agent_browser_install", "skip", ("auto", "skip")
+            )
+            cloud_result_transport = _choice_arg(
+                arguments, "cloud_result_transport", "auto", ("auto", "stdout", "file")
+            )
+            cloud_max_estimated_cost = _optional_number(arguments, "cloud_max_estimated_cost_usd")
+            budget_arg = _optional_number(arguments, "budget")
             budget_limit = effective_budget_limit(
                 float(budget_arg) if budget_arg is not None else None,
                 float(cloud_max_estimated_cost)
                 if cloud_max_estimated_cost is not None and backend in {"vercel-sandbox", "e2b-sandbox"}
                 else None,
             )
-            template = arguments.get("template")
-            if template is not None and not isinstance(template, str):
-                raise ValueError("'template' must be a string")
+            template = _optional_str(arguments, "template")
             cloud_agent_browser_binary = arguments.get("cloud_agent_browser_binary", "agent-browser")
             if not isinstance(cloud_agent_browser_binary, str):
                 raise ValueError("'cloud_agent_browser_binary' must be a string")
@@ -911,9 +1226,7 @@ async def _dispatch_tool(
             )
 
         elif name == "list_sources":
-            category = arguments.get("category")
-            if category is not None and not isinstance(category, str):
-                raise ValueError("'category' must be a string")
+            category = _optional_str(arguments, "category")
             result = list_sources(category)
 
         elif name == "list_indexed":
@@ -921,9 +1234,7 @@ async def _dispatch_tool(
 
         elif name == "grep_docs":
             pattern = _require_str(arguments, "pattern")
-            library = arguments.get("library")
-            if library is not None and not isinstance(library, str):
-                raise ValueError("'library' must be a string")
+            library = _optional_str(arguments, "library")
             result = grep_docs(
                 pattern,
                 library=library,
@@ -1120,9 +1431,7 @@ async def _dispatch_tool(
         elif name == "audit_pack":
             from ..local_workflows import audit_pack
 
-            fail_under = arguments.get("fail_under")
-            if fail_under is not None and not isinstance(fail_under, int | float):
-                raise ValueError("'fail_under' must be a number")
+            fail_under = _optional_number(arguments, "fail_under")
             payload = await asyncio.to_thread(
                 audit_pack,
                 _path_arg(arguments, "pack_dir"),
@@ -1176,9 +1485,37 @@ async def _dispatch_tool(
                 sources=_string_list_arg(arguments, "sources"),
                 limit=_coerce_int(arguments.get("limit"), name="limit", default=10),
                 artifact_dirs=_string_list_arg(arguments, "artifact_dirs"),
+                tokenizer=_optional_str(arguments, "tokenizer") or "utf8",
+                retrieval=_choice_arg(arguments, "retrieval", "lexical", ("lexical", "hybrid")),
+                embedding_model=_optional_str(arguments, "embedding_model"),
+                include_flagged=_optional_bool(arguments, "include_flagged"),
             )
             result = ToolResult(
                 f"Context query: {len(context_payload['results'])} passages", data=context_payload
+            )
+
+        elif name == "context_impact":
+            from ..impact import citation_impact
+
+            raw_items = arguments.get("citations")
+            if not isinstance(raw_items, list) or not raw_items:
+                raise ValueError("'citations' must be a non-empty list")
+            impact_root = _optional_str(arguments, "project_root")
+            impact_pack = _optional_str(arguments, "pack_dir")
+            impact_payload: dict[str, Any] = await asyncio.to_thread(
+                citation_impact,
+                items=raw_items,
+                root=Path(impact_root) if impact_root else None,
+                run_id=_optional_str(arguments, "run_id"),
+                pack_dir=Path(impact_pack) if impact_pack else None,
+                semantic=_optional_bool(arguments, "semantic") or False,
+            )
+            impact_summary = impact_payload["summary"]
+            result = ToolResult(
+                f"Citation impact: {impact_summary['valid']} valid, {impact_summary['reworded']} reworded, "
+                f"{impact_summary['stale']} stale, {impact_summary['contradicted']} contradicted, "
+                f"{impact_summary['broken']} broken",
+                data=impact_payload,
             )
 
         elif name == "pack_search":
@@ -1199,9 +1536,7 @@ async def _dispatch_tool(
         elif name == "pack_brief":
             from ..pack_tools import build_research_brief
 
-            brief_objective = arguments.get("objective")
-            if brief_objective is not None and not isinstance(brief_objective, str):
-                raise ValueError("'objective' must be a string")
+            brief_objective = _optional_str(arguments, "objective")
             brief_payload: dict[str, Any] = await asyncio.to_thread(
                 build_research_brief,
                 _path_arg(arguments, "pack_dir"),
@@ -1223,9 +1558,7 @@ async def _dispatch_tool(
         elif name == "pack_prepare":
             from ..pack_tools import prepare_pack
 
-            prepare_objective = arguments.get("objective")
-            if prepare_objective is not None and not isinstance(prepare_objective, str):
-                raise ValueError("'objective' must be a string")
+            prepare_objective = _optional_str(arguments, "objective")
             raw_search_queries = arguments.get("search_queries")
             if raw_search_queries is None:
                 search_queries = None
@@ -1365,21 +1698,15 @@ async def _dispatch_tool(
             )
 
         elif name == "explain_routes":
-            explain_url = arguments.get("url")
-            if explain_url is not None and not isinstance(explain_url, str):
-                raise ValueError("'url' must be a string")
+            explain_url = _optional_str(arguments, "url")
             result = explain_routes(explain_url)
 
         elif name == "export_pack":
             from ..exports import export_pack as export_local_pack
 
             format_arg = _require_str(arguments, "format")
-            skill_name = arguments.get("skill_name")
-            if skill_name is not None and not isinstance(skill_name, str):
-                raise ValueError("'skill_name' must be a string")
-            skill_description = arguments.get("skill_description")
-            if skill_description is not None and not isinstance(skill_description, str):
-                raise ValueError("'skill_description' must be a string")
+            skill_name = _optional_str(arguments, "skill_name")
+            skill_description = _optional_str(arguments, "skill_description")
             export_result = await asyncio.to_thread(
                 export_local_pack,
                 _path_arg(arguments, "pack_dir"),
@@ -1410,12 +1737,8 @@ async def _dispatch_tool(
         elif name == "add_source":
             add_name = _require_str(arguments, "name")
             add_url = _require_str(arguments, "url")
-            description = arguments.get("description")
-            if description is not None and not isinstance(description, str):
-                raise ValueError("'description' must be a string")
-            category = arguments.get("category")
-            if category is not None and not isinstance(category, str):
-                raise ValueError("'category' must be a string")
+            description = _optional_str(arguments, "description")
+            category = _optional_str(arguments, "category")
             max_pages = arguments.get("max_pages")
             result = add_source(
                 add_name,
@@ -1433,6 +1756,9 @@ async def _dispatch_tool(
                 delete_cache=bool(arguments.get("delete_cache", False)),
             )
 
+        elif name in _PROJECT_TOOLS:
+            result = await _dispatch_project_tool(name, arguments)
+
         else:
             result = ToolResult(f"Unknown tool: {name}", is_error=True)
 
@@ -1444,17 +1770,17 @@ async def _dispatch_tool(
     return result
 
 
-async def _run_stdio() -> int:
+def _create_server() -> Any | None:
+    """Build the low-level MCP server with every handler registered, or None without ``mcp``."""
     try:
         from mcp.server import Server
-        from mcp.server.stdio import stdio_server
         from mcp.types import CallToolResult, TextContent, Tool, ToolAnnotations
     except ImportError:
         print(
             "docpull mcp requires the 'mcp' package. Install with: pip install docpull[mcp]",
             file=sys.stderr,
         )
-        return 1
+        return None
 
     server: Server = Server(  # type: ignore[no-any-unimported]
         "docpull", version=__version__, instructions=SERVER_INSTRUCTIONS
@@ -2186,8 +2512,11 @@ async def _run_stdio() -> int:
                 description=(
                     "Query verified project lock archives offline. Return deduplicated passages and exact "
                     "citations. max_tokens bounds the canonical JSON response including citations using a "
-                    "conservative UTF-8 byte count; MCP framing is excluded. versions filters explicit "
-                    "metadata.version values; pack_versions filters exact locked run IDs."
+                    "conservative UTF-8 byte count, or tiktoken when tokenizer is set; MCP framing is "
+                    "excluded. versions filters explicit "
+                    "metadata.version values; pack_versions filters exact locked run IDs. Passages "
+                    "matching high-confidence prompt-injection patterns are withheld and counted under "
+                    "withheld unless include_flagged is true."
                 ),
                 annotations=ToolAnnotations(
                     title="Query locked context",
@@ -2206,10 +2535,47 @@ async def _run_stdio() -> int:
                         "sources": {"type": "array", "items": {"type": "string"}},
                         "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 10},
                         "artifact_dirs": {"type": "array", "items": {"type": "string"}},
+                        "tokenizer": {"type": "string", "default": "utf8"},
+                        "retrieval": {"enum": ["lexical", "hybrid"], "default": "lexical"},
+                        "embedding_model": {"type": "string"},
+                        "include_flagged": {"type": "boolean", "default": False},
                     },
                     "required": ["query"],
                 },
                 outputSchema=_CONTEXT_QUERY_OUTPUT_SCHEMA,
+            ),
+            Tool(
+                name="context_impact",
+                description=(
+                    "Check citations or basis records an agent saved earlier against the project's "
+                    "locked run (or a pack). Each comes back valid (passage still present, possibly "
+                    "relocated), reworded (semantic only: same meaning and numbers), stale (passage "
+                    "gone), contradicted (a value under the same unit changed), or broken (URL gone). "
+                    "semantic uses a local embedding model and may download it once."
+                ),
+                annotations=ToolAnnotations(
+                    title="Check saved citations",
+                    readOnlyHint=True,
+                    openWorldHint=False,
+                    idempotentHint=True,
+                ),
+                inputSchema={
+                    "type": "object",
+                    "properties": {
+                        "citations": {"type": "array", "items": {"type": "object"}, "minItems": 1},
+                        "project_root": {"type": "string"},
+                        "run_id": {"type": "string"},
+                        "pack_dir": {"type": "string"},
+                        "semantic": {
+                            "type": "boolean",
+                            "default": False,
+                            "description": "Also compare changed passages with a local embedding model "
+                            "(needs docpull[vectors]); paraphrases with unchanged numbers are reworded.",
+                        },
+                    },
+                    "required": ["citations"],
+                },
+                outputSchema=_CONTEXT_IMPACT_OUTPUT_SCHEMA,
             ),
             Tool(
                 name="pack_brief",
@@ -2565,8 +2931,119 @@ async def _run_stdio() -> int:
                 },
                 outputSchema=_REMOVE_SOURCE_OUTPUT_SCHEMA,
             ),
+            Tool(
+                name="project_status",
+                description=(
+                    "Report a docpull project's sources, context lock state (lock_status), and latest "
+                    "run. Local only; use project_outdated to check live sources for drift."
+                ),
+                annotations=ToolAnnotations(
+                    title="Show project status",
+                    readOnlyHint=True,
+                    openWorldHint=False,
+                    idempotentHint=True,
+                ),
+                inputSchema={
+                    "type": "object",
+                    "properties": {**_PROJECT_ROOT_INPUT},
+                },
+                outputSchema=_PROJECT_STATUS_OUTPUT_SCHEMA,
+            ),
+            Tool(
+                name="project_outdated",
+                description=(
+                    "Compare live project sources with the locked run without changing docpull.yaml, "
+                    "runs, or the lock. The default probe fetches each crawl source's entry URL; "
+                    "full=true refetches every source into a scratch directory. Fetches over the network."
+                ),
+                annotations=ToolAnnotations(
+                    title="Check project sources for drift",
+                    readOnlyHint=True,
+                    openWorldHint=True,
+                    idempotentHint=True,
+                ),
+                inputSchema={
+                    "type": "object",
+                    "properties": {
+                        **_PROJECT_ROOT_INPUT,
+                        "sources": {"type": "array", "items": {"type": "string"}},
+                        "full": {"type": "boolean", "default": False},
+                        "mode": {"enum": ["probe", "sitemap", "full"], "default": "probe"},
+                        "max_probes": {"type": "integer", "minimum": 1, "maximum": 5000, "default": 200},
+                    },
+                },
+                outputSchema=_PROJECT_OUTDATED_OUTPUT_SCHEMA,
+            ),
+            Tool(
+                name="project_install",
+                description=(
+                    "Validate project context dependencies and write the context lockfile. "
+                    "mode=sync also runs a project sync (network); mode=frozen restores the locked run "
+                    "from a local artifact archive without fetching. Refused unless the server was "
+                    f"started with --allow-project-writes or {PROJECT_WRITES_ENV}=1."
+                ),
+                annotations=ToolAnnotations(
+                    title="Install project context",
+                    readOnlyHint=False,
+                    destructiveHint=False,
+                    idempotentHint=True,
+                    openWorldHint=True,
+                ),
+                inputSchema={
+                    "type": "object",
+                    "properties": {
+                        **_PROJECT_ROOT_INPUT,
+                        "mode": {"enum": ["validate", "sync", "frozen"], "default": "validate"},
+                        "artifact_dir": {
+                            "type": "string",
+                            "description": "Local archive directory for mode=frozen",
+                        },
+                    },
+                },
+                outputSchema=_PROJECT_INSTALL_OUTPUT_SCHEMA,
+            ),
+            Tool(
+                name="project_sync",
+                description=(
+                    "Fetch project sources into a new run under the project sync lock. A full sync "
+                    "moves the context lock; syncing only some sources keeps the previous lock (use "
+                    "project_update for that). Fetches over the network. Refused unless the server "
+                    f"was started with --allow-project-writes or {PROJECT_WRITES_ENV}=1."
+                ),
+                annotations=ToolAnnotations(
+                    title="Sync project sources",
+                    readOnlyHint=False,
+                    destructiveHint=False,
+                    idempotentHint=False,
+                    openWorldHint=True,
+                ),
+                inputSchema={"type": "object", "properties": {**_PROJECT_RUN_INPUT}},
+                outputSchema=_PROJECT_RUN_OUTPUT_SCHEMA,
+            ),
+            Tool(
+                name="project_update",
+                description=(
+                    "Refetch the named project sources (all when empty), carry the other sources' "
+                    "locked records forward, and move the context lock to the new complete run. "
+                    "Fetches over the network. Refused unless the server was started with "
+                    f"--allow-project-writes or {PROJECT_WRITES_ENV}=1."
+                ),
+                annotations=ToolAnnotations(
+                    title="Update project sources and lock",
+                    readOnlyHint=False,
+                    destructiveHint=False,
+                    idempotentHint=False,
+                    openWorldHint=True,
+                ),
+                inputSchema={"type": "object", "properties": {**_PROJECT_RUN_INPUT}},
+                outputSchema=_PROJECT_RUN_OUTPUT_SCHEMA,
+            ),
         ]
-        return [_advertise_tool_cost(tool) for tool in tools if tool.name not in PRUNED_MCP_TOOLS]
+        return [
+            _advertise_tool_cost(tool)
+            for tool in tools
+            if tool.name not in PRUNED_MCP_TOOLS and _tool_enabled(tool.name)
+        ]
 
     async def _make_progress_callback() -> Any:
         """Return ``(pages_done, total_or_none) -> awaitable`` bound to the
@@ -2615,22 +3092,199 @@ async def _run_stdio() -> int:
             isError=result.is_error,
         )
 
+    return server
+
+
+async def _run_stdio() -> int:
+    server = _create_server()
+    if server is None:
+        return 1
+    from mcp.server.stdio import stdio_server
+
     async with stdio_server() as (read, write):
         await server.run(read, write, server.create_initialization_options())
     return 0
 
 
+DEFAULT_HTTP_HOST = "127.0.0.1"
+DEFAULT_HTTP_PORT = 8765
+HTTP_PATH = "/mcp"
+_LOOPBACK_NAMES = ("127.0.0.1", "localhost", "[::1]")
+_WILDCARD_HOSTS = frozenset({"0.0.0.0", "::", "[::]", ""})
+
+
+def _is_loopback_host(host: str) -> bool:
+    name = host.strip().strip("[]").lower()
+    if name == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(name).is_loopback
+    except ValueError:
+        return False
+
+
+def _host_header_name(host: str) -> str:
+    name = host.strip()
+    if ":" in name and not name.startswith("["):
+        return f"[{name}]"
+    return name
+
+
+def _http_security_settings(host: str) -> Any:
+    """DNS rebinding protection: accept only loopback names and the bind address in Host/Origin."""
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    names = list(_LOOPBACK_NAMES)
+    bind = _host_header_name(host)
+    if bind not in names and bind not in _WILDCARD_HOSTS:
+        names.append(bind)
+    allowed_hosts = [value for name in names for value in (name, f"{name}:*")]
+    allowed_origins = [
+        f"{scheme}://{name}{suffix}"
+        for name in names
+        for scheme in ("http", "https")
+        for suffix in ("", ":*")
+    ]
+    return TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=allowed_hosts,
+        allowed_origins=allowed_origins,
+    )
+
+
+def _create_http_app(server: Any, *, host: str) -> Any:
+    """Return a Starlette app serving ``server`` over Streamable HTTP at ``/mcp``."""
+    import contextlib
+    from collections.abc import AsyncIterator
+
+    from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+    from starlette.applications import Starlette
+    from starlette.routing import Route
+    from starlette.types import Receive, Scope, Send
+
+    manager = StreamableHTTPSessionManager(app=server, security_settings=_http_security_settings(host))
+
+    class _McpEndpoint:
+        async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+            await manager.handle_request(scope, receive, send)
+
+    @contextlib.asynccontextmanager
+    async def _lifespan(_app: Starlette) -> AsyncIterator[None]:
+        async with manager.run():
+            yield
+
+    return Starlette(routes=[Route(HTTP_PATH, endpoint=_McpEndpoint())], lifespan=_lifespan)
+
+
+async def _run_http(host: str, port: int) -> int:
+    try:
+        import starlette  # noqa: F401
+        import uvicorn
+    except ImportError:
+        print(
+            "docpull mcp --transport http requires starlette and uvicorn. "
+            "Install with: pip install 'docpull[mcp,serve]'",
+            file=sys.stderr,
+        )
+        return 1
+    server = _create_server()
+    if server is None:
+        return 1
+    app = _create_http_app(server, host=host)
+    print(
+        f"docpull MCP server: http://{_host_header_name(host) or DEFAULT_HTTP_HOST}:{port}{HTTP_PATH}",
+        file=sys.stderr,
+    )
+    config = uvicorn.Config(app, host=host.strip("[]"), port=port, log_level="warning", lifespan="on")
+    await uvicorn.Server(config).serve()
+    return 0
+
+
+def _port_arg(value: str) -> int:
+    try:
+        port = int(value)
+    except ValueError as err:
+        raise argparse.ArgumentTypeError(f"invalid port {value!r}") from err
+    if not 1 <= port <= 65535:
+        raise argparse.ArgumentTypeError(f"port must be 1-65535, got {port}")
+    return port
+
+
+def create_mcp_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="docpull mcp",
+        description="Run the docpull MCP server over stdio (default) or local Streamable HTTP.",
+    )
+    parser.add_argument("--verbose", "-v", action="store_true", help="Enable debug logging")
+    parser.add_argument(
+        "--allow-project-writes",
+        action="store_true",
+        help=(
+            "Enable project_install, project_sync and project_update, which fetch sources and "
+            f"write runs and the context lock (or set {PROJECT_WRITES_ENV}=1)"
+        ),
+    )
+    parser.add_argument(
+        "--toolset",
+        action="append",
+        metavar="NAME",
+        help=(
+            f"Tools to expose: {', '.join(MCP_TOOLSETS)}. Repeat or comma-separate. "
+            f"Default all (or set {TOOLSET_ENV})"
+        ),
+    )
+    parser.add_argument(
+        "--transport", choices=("stdio", "http"), default="stdio", help="Transport (default stdio)"
+    )
+    parser.add_argument("--host", default=None, help=f"HTTP bind address (default {DEFAULT_HTTP_HOST})")
+    parser.add_argument(
+        "--port", type=_port_arg, default=None, help=f"HTTP port (default {DEFAULT_HTTP_PORT})"
+    )
+    parser.add_argument(
+        "--allow-remote",
+        action="store_true",
+        help="Allow a non-loopback --host. The HTTP server has no authentication",
+    )
+    return parser
+
+
 def run_mcp_server(argv: list[str]) -> int:
     """Entry point for ``docpull mcp``."""
-    parser = argparse.ArgumentParser(prog="docpull mcp", description="Run the docpull MCP server over stdio.")
-    parser.add_argument("--verbose", "-v", action="store_true", help="Enable debug logging")
+    parser = create_mcp_parser()
     args = parser.parse_args(argv)
+    toolset_values = args.toolset if args.toolset else [os.environ.get(TOOLSET_ENV, "")]
+    try:
+        toolsets = parse_mcp_toolsets(toolset_values)
+    except ValueError as err:
+        parser.error(str(err))
+    if args.transport == "stdio" and (args.host is not None or args.port is not None or args.allow_remote):
+        parser.error("--host, --port and --allow-remote need --transport http")
+    host = DEFAULT_HTTP_HOST if args.host is None else args.host.strip()
+    port = DEFAULT_HTTP_PORT if args.port is None else args.port
+    if args.transport == "http" and not _is_loopback_host(host):
+        if not args.allow_remote:
+            parser.error(
+                f"refusing to bind non-loopback host {host!r} without --allow-remote "
+                "(the HTTP server has no authentication)"
+            )
+        print(
+            f"warning: docpull mcp is listening on {host} with no authentication. "
+            "Anyone who can reach this address can call its tools. Host and Origin headers must "
+            "name a loopback address or the bind address.",
+            file=sys.stderr,
+        )
+
+    global _allow_project_writes, _enabled_toolsets
+    _allow_project_writes = bool(args.allow_project_writes)
+    _enabled_toolsets = toolsets
     logging.basicConfig(
         level=logging.DEBUG if args.verbose else logging.WARNING,
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
         stream=sys.stderr,
     )
     try:
+        if args.transport == "http":
+            return asyncio.run(_run_http(host, port))
         return asyncio.run(_run_stdio())
     except KeyboardInterrupt:
         return 0

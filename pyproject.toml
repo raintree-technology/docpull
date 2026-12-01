@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "docpull"
-version = "6.10.0"
+version = "6.11.0"
 dynamic = []
 description = "Declare, sync, diff, and lock context dependencies for AI agents"
 readme = {file = "README.md", content-type = "text/markdown"}
@@ -154,6 +154,10 @@ e2b = [
 llm = [
     "tiktoken>=0.7.0",
 ]
+vectors = [
+    "sqlite-vec>=0.1.9",
+    "fastembed>=0.9.1",
+]
 all = [
     "aiohttp-socks>=0.11.0",
     "url-normalize>=1.4.0",
@@ -173,6 +177,8 @@ all = [
     "unstructured[all-docs]>=0.24.1; python_version >= '3.11' and python_version < '3.14'",
     "presidio-analyzer>=2.2.0",
     "e2b>=2.0.0",
+    "sqlite-vec>=0.1.9",
+    "fastembed>=0.9.1",
 ]
 dev = [
     "pytest>=7.0.0",
@@ -184,7 +190,6 @@ dev = [
     "pip-audit>=2.0.0",
     "msgpack>=1.2.1",
     "pre-commit>=3.0.0",
-    "types-requests>=2.31.0",
     "types-beautifulsoup4>=4.12.0",
     "types-defusedxml>=0.7.0",
     "types-pyyaml>=6.0.0",

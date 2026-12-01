@@ -25,6 +25,7 @@ from urllib.parse import urljoin, urlsplit
 import aiohttp
 
 from . import __version__
+from ._fileutil import file_sha256 as _sha256_file
 from .context_query import _STOPWORDS
 from .conversion.chunking import _split_on_headings, _strip_frontmatter
 from .http.client import _ValidatedResolver
@@ -70,14 +71,6 @@ def _write_atomic(target: Path, data: bytes) -> None:
         os.replace(temporary, target)
     finally:
         temporary.unlink(missing_ok=True)
-
-
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _headings(content: str) -> list[str]:

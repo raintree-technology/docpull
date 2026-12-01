@@ -20,6 +20,7 @@ from ..http.rate_limiter import PerHostRateLimiter
 from ..security.download_policy import SafeDownloadPolicy, UnsafeDownloadError, content_type_base
 from ..security.url_validator import UrlValidator
 from .common import ContextPackError, write_json
+from .common import local_name as _local_name
 from .typed import (
     PrepareLevel,
     TypedPackItem,
@@ -32,7 +33,6 @@ from .typed_models import PaperMetadataArtifact
 
 PAPER_WORKFLOW = "paper-pack"
 DEFAULT_PAPER_OUTPUT_DIR = Path("packs/papers")
-MAX_PAPER_TEXT_BYTES = 5_000_000
 MAX_ARXIV_PDF_BYTES = 25_000_000
 ARXIV_API_DELAY_SECONDS = 3.0
 _ARXIV_HOSTS = frozenset({"arxiv.org", "www.arxiv.org"})
@@ -467,10 +467,6 @@ def _child_text(element: Any, name: str) -> str | None:
         if text:
             return text
     return None
-
-
-def _local_name(tag: str) -> str:
-    return tag.rsplit("}", 1)[-1] if "}" in tag else tag
 
 
 def _arxiv_link(entry: Any, *, title: str | None = None, rel: str | None = None) -> str | None:

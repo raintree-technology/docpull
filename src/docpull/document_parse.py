@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, NoReturn
 
+from ._jsonutil import first_string as _first_string
 from .conversion.chunking import TokenCounter, chunk_markdown
 from .models.document import DocumentRecord
 from .output_contract import default_rights_state, validate_pack_contract, validation_report_text
@@ -1294,13 +1295,6 @@ def _is_text_compatible(path: Path, mime_type: str) -> bool:
 
 def _metadata_title(metadata: dict[str, Any]) -> str | None:
     return _first_string(metadata.get("result_title"), metadata.get("title"))
-
-
-def _first_string(*values: Any) -> str | None:
-    for value in values:
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    return None
 
 
 def _safe_slug(value: str) -> str:

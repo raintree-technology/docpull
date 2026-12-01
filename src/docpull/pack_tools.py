@@ -18,7 +18,8 @@ from rich.markup import escape
 
 from ._jsonutil import dict_value as _dict_value
 from ._jsonutil import list_value as _list_value
-from ._jsonutil import read_json
+from ._jsonutil import optional_int as _optional_int
+from ._jsonutil import read_json, read_ndjson, read_pack_records
 from ._jsonutil import write_json as _write_json
 from .change_events import build_change_events, write_change_events
 from .contracts import canonical_sha256, stable_id
@@ -182,6 +183,7 @@ def create_pack_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="docpull pack",
         description="Inspect, score, and diff docpull context packs",
+        epilog="Build a new pack with: docpull pack build <kind> (run `docpull pack build` for kinds)",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -2108,44 +2110,6 @@ def _read_pack_metadata_entry(pack_dir: Path) -> tuple[dict[str, Any], Path | No
     return {}, None
 
 
-def _read_ndjson(path: Path) -> list[dict[str, Any]]:
-    if not path.exists():
-        raise PackToolError(f"Missing required file: {path}")
-    records: list[dict[str, Any]] = []
-    for index, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-        if not line.strip():
-            continue
-        try:
-            value = json.loads(line)
-        except json.JSONDecodeError as err:
-            raise PackToolError(f"Invalid NDJSON in {path} line {index}: {err}") from err
-        if not isinstance(value, dict):
-            raise PackToolError(f"Invalid NDJSON in {path} line {index}: expected object")
-        records.append(value)
-    return records
-
-
-def _read_pack_records(pack_dir: Path) -> list[dict[str, Any]]:
-    ndjson = pack_dir / "documents.ndjson"
-    if ndjson.exists():
-        return _read_ndjson(ndjson)
-    try:
-        from .pack_reader import load_pack
-
-        pack = load_pack(pack_dir)
-    except Exception as err:  # noqa: BLE001
-        raise PackToolError(f"Unable to load pack records from {pack_dir}: {err}") from err
-    return [record.model_dump(mode="json", exclude_none=True) for record in pack.documents]
-
-
-def _optional_int(value: Any) -> int | None:
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value
-    return None
-
-
 def _missing_declared_artifacts(pack_dir: Path, pack: dict[str, Any]) -> list[str]:
     artifacts = pack.get("artifacts")
     if not isinstance(artifacts, dict):
@@ -3049,6 +3013,14 @@ def _diff_markdown(payload: dict[str, Any]) -> str:
         if category_lines:
             lines.extend(["", "## Semantic Diff", "", *category_lines])
     return "\n".join(lines).rstrip() + "\n"
+
+
+def _read_ndjson(path: Path) -> list[dict[str, Any]]:
+    return read_ndjson(path, error=PackToolError)
+
+
+def _read_pack_records(pack_dir: Path) -> list[dict[str, Any]]:
+    return read_pack_records(pack_dir, error=PackToolError)
 
 
 if __name__ == "__main__":  # pragma: no cover

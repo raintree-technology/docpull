@@ -86,11 +86,6 @@ test-all-local: metadata-check
 benchmark:
 	DOCPULL_BENCHMARK_10K=1 $(PYTHON) -m pytest tests/benchmarks/test_10k_pages.py -v -s
 
-
-
-
-
-
 license-year:
 	@for file in $(COPYRIGHT_FILES); do \
 		perl -0pi -e 's/^Copyright \(c\) [0-9]{4}(?:-(?:[0-9]{4}|present))? \Q$(COPYRIGHT_HOLDER)\E$$/$(COPYRIGHT_NOTICE)/m' "$$file"; \

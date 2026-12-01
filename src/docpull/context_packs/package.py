@@ -39,11 +39,11 @@ def build_package_pack(
 ) -> dict[str, Any]:
     """Build a package registry context pack from npm or PyPI metadata."""
     with typed_http_cache(cache_dir, ttl_days=cache_ttl_days):
-        ecosystem, name = _parse_package_source(source)
+        ecosystem, name, constraint = _parse_package_source(source)
         if ecosystem == "npm":
-            items, metadata = _npm_items(name, max_items=max_items)
+            items, metadata = _npm_items(name, max_items=max_items, constraint=constraint)
         else:
-            items, metadata = _pypi_items(name, max_items=max_items)
+            items, metadata = _pypi_items(name, max_items=max_items, constraint=constraint)
 
         if include_repo and len(items) < max_items:
             repo_url = _github_repo_source(metadata.get("repository_url"))
@@ -99,23 +99,48 @@ async def async_build_package_pack(
     return await asyncio.to_thread(build_package_pack, source, **kwargs)
 
 
-def _parse_package_source(source: str) -> tuple[str, str]:
+def _parse_package_source(source: str) -> tuple[str, str, str | None]:
+    """``npm:<name>[@<version or range>]`` or ``pypi:<name>[@<version or range>]``."""
+    usage = "package-pack source must be npm:<name>[@<range>] or pypi:<name>[@<range>]."
     if ":" not in source:
-        raise ContextPackError("package-pack source must be npm:<name> or pypi:<name>.")
+        raise ContextPackError(usage)
     ecosystem, name = source.split(":", 1)
     ecosystem = ecosystem.strip().lower()
     name = name.strip()
+    constraint: str | None = None
+    at = name.rfind("@")
+    if at > 0:  # index 0 is an npm scope, as in @types/node
+        name, constraint = name[:at].strip(), name[at + 1 :].strip() or None
     if ecosystem not in {"npm", "pypi"} or not name:
-        raise ContextPackError("package-pack source must be npm:<name> or pypi:<name>.")
-    return ecosystem, name
+        raise ContextPackError(usage)
+    return ecosystem, name, constraint
 
 
-def _npm_items(name: str, *, max_items: int) -> tuple[list[TypedPackItem], dict[str, Any]]:
+def _select_version(name: str, constraint: str | None, latest: str, versions: list[str]) -> str:
+    """The version a pack describes: ``latest`` unless a range or exact version was asked for."""
+    if not constraint:
+        return latest
+    from ..versions import VersionConstraintError, best_match
+
+    if constraint == "latest":
+        return latest
+    try:
+        chosen = best_match(constraint, versions)
+    except VersionConstraintError as err:
+        raise ContextPackError(f"Invalid version range for {name}: {err}") from err
+    if chosen is None:
+        raise ContextPackError(f"No published version of {name} matches {constraint!r}")
+    return chosen
+
+
+def _npm_items(
+    name: str, *, max_items: int, constraint: str | None = None
+) -> tuple[list[TypedPackItem], dict[str, Any]]:
     url = f"https://registry.npmjs.org/{quote(name, safe='@')}"
     payload = _read_json(url, accept="application/json")
     dist_tags = _dict_value(payload.get("dist-tags"))
-    latest = str(dist_tags.get("latest") or "")
     versions = _dict_value(payload.get("versions"))
+    latest = _select_version(name, constraint, str(dist_tags.get("latest") or ""), list(versions))
     latest_payload = _dict_value(versions.get(latest))
     metadata = {
         "schema_version": 3,
@@ -128,6 +153,7 @@ def _npm_items(name: str, *, max_items: int) -> tuple[list[TypedPackItem], dict[
         "homepage": latest_payload.get("homepage") or payload.get("homepage"),
         "version_count": len(versions),
         "registry_url": url,
+        **_constraint_fields(constraint, latest),
     }
     items = [_package_metadata_item(metadata)]
     readme = str(latest_payload.get("readme") or payload.get("readme") or "").strip()
@@ -140,12 +166,14 @@ def _npm_items(name: str, *, max_items: int) -> tuple[list[TypedPackItem], dict[
     return items, metadata
 
 
-def _pypi_items(name: str, *, max_items: int) -> tuple[list[TypedPackItem], dict[str, Any]]:
+def _pypi_items(
+    name: str, *, max_items: int, constraint: str | None = None
+) -> tuple[list[TypedPackItem], dict[str, Any]]:
     url = f"https://pypi.org/pypi/{quote(name, safe='')}/json"
     payload = _read_json(url, accept="application/json")
     info = _dict_value(payload.get("info"))
     releases = _dict_value(payload.get("releases"))
-    latest = str(info.get("version") or "")
+    latest = _select_version(name, constraint, str(info.get("version") or ""), list(releases))
     metadata = {
         "schema_version": 3,
         "ecosystem": "pypi",
@@ -158,6 +186,7 @@ def _pypi_items(name: str, *, max_items: int) -> tuple[list[TypedPackItem], dict
         "version_count": len(releases),
         "registry_url": url,
         "requires_python": info.get("requires_python"),
+        **_constraint_fields(constraint, latest),
     }
     items = [_package_metadata_item(metadata)]
     description = str(info.get("description") or "").strip()
@@ -227,6 +256,12 @@ def _package_text_item(metadata: dict[str, Any], kind: str, label: str, text: st
         rights=_package_rights(metadata),
         public={"ecosystem": metadata["ecosystem"], "package": metadata["name"]},
     )
+
+
+def _constraint_fields(constraint: str | None, resolved: str) -> dict[str, Any]:
+    # ``latest_version`` stays the field readers know; with a range it holds the
+    # resolved version, and these two record what was asked for.
+    return {"version_constraint": constraint, "resolved_version": resolved} if constraint else {}
 
 
 def _npm_version_item(metadata: dict[str, Any], version: dict[str, Any]) -> TypedPackItem:

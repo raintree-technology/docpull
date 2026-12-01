@@ -70,16 +70,7 @@ class StaticLinkExtractor:
         return self._parse_links(content, base_url)
 
     def _parse_links(self, html: bytes, base_url: str) -> list[str]:
-        """
-        Parse links from HTML content.
-
-        Args:
-            html: Raw HTML bytes
-            base_url: Base URL for resolving relative links
-
-        Returns:
-            List of absolute URLs
-        """
+        """Parse links from HTML content."""
         links: list[str] = []
 
         try:
@@ -101,31 +92,14 @@ class StaticLinkExtractor:
         return links
 
     def _is_valid_href(self, href: str) -> bool:
-        """
-        Check if href should be processed.
-
-        Args:
-            href: The href attribute value
-
-        Returns:
-            True if the href is valid for processing
-        """
+        """Check if href should be processed."""
         if not href:
             return False
 
         return all(not href.startswith(prefix) for prefix in self.SKIP_PREFIXES)
 
     def _resolve_url(self, href: str, base_url: str) -> str | None:
-        """
-        Resolve and clean a URL.
-
-        Args:
-            href: The href to resolve
-            base_url: Base URL for resolution
-
-        Returns:
-            Cleaned absolute URL, or None if resolution failed
-        """
+        """Resolve and clean a URL."""
         try:
             absolute_url = urljoin(base_url, href)
         except Exception as err:
