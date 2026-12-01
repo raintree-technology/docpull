@@ -212,3 +212,86 @@ async def test_search_routes_validate_and_require_a_backend() -> None:
         raise WebSearchError("backend down")
 
     assert (await _post(CompatASGIApp(search=failing), "/search", {"query": "a"}))[0] == 502
+
+
+@pytest.fixture
+async def paid_backends(monkeypatch: pytest.MonkeyPatch):
+    seen: dict[str, Any] = {}
+
+    async def brave(request: web.Request) -> web.Response:
+        seen["brave"] = {"query": dict(request.query), "token": request.headers.get("X-Subscription-Token")}
+        return web.json_response(
+            {"web": {"results": [{"url": "https://docs.example.com/a", "title": "A", "description": "d"}]}}
+        )
+
+    async def exa(request: web.Request) -> web.Response:
+        seen["exa"] = {"body": await request.json(), "key": request.headers.get("x-api-key")}
+        return web.json_response({"results": [{"url": "https://docs.example.com/b", "highlights": ["h"]}]})
+
+    async def parallel(request: web.Request) -> web.Response:
+        seen["parallel"] = {"body": await request.json(), "key": request.headers.get("x-api-key")}
+        return web.json_response({"results": [{"url": "https://docs.example.com/c", "excerpts": ["e"]}]})
+
+    async def tavily(request: web.Request) -> web.Response:
+        seen["tavily"] = {"body": await request.json(), "auth": request.headers.get("Authorization")}
+        if seen["tavily"]["body"]["query"] == "limited":
+            return web.Response(status=429, headers={"Retry-After": "30"})
+        return web.json_response(
+            {"results": [{"url": "https://docs.example.com/d", "content": "c", "score": 0.9}]}
+        )
+
+    app = web.Application()
+    app.router.add_get("/brave", brave)
+    app.router.add_post("/exa", exa)
+    app.router.add_post("/parallel", parallel)
+    app.router.add_post("/tavily", tavily)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    base = f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}"  # type: ignore[union-attr]
+    monkeypatch.setattr(
+        web_search, "PAID_URLS", {name: f"{base}/{name}" for name in web_search.PAID_BACKENDS}
+    )
+    for name, env in web_search.PAID_KEY_ENV.items():
+        monkeypatch.setenv(env, f"key-{name}")
+    yield seen
+    await runner.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_paid_backends_need_a_budget_and_send_their_own_key(paid_backends: Any) -> None:
+    seen = paid_backends
+    with pytest.raises(WebSearchError, match="paid backend"):
+        await search_web("q", backend="brave")
+    with pytest.raises(WebSearchError, match="paid backend"):
+        await search_web("q", backend="exa", max_cost_usd=0.001)
+
+    urls = {}
+    for backend in web_search.PAID_BACKENDS:
+        response = await search_web("q", backend=backend, max_cost_usd=1, include_domains=["example.com"])
+        urls[backend] = [hit.url for hit in response.hits]
+        assert response.warnings and "Paid query" in response.warnings[0]
+    assert urls == {
+        "brave": ["https://docs.example.com/a"],
+        "exa": ["https://docs.example.com/b"],
+        "parallel": ["https://docs.example.com/c"],
+        "tavily": ["https://docs.example.com/d"],
+    }
+    assert seen["brave"]["token"] == "key-brave"
+    assert seen["exa"]["key"] == "key-exa" and seen["exa"]["body"]["includeDomains"] == ["example.com"]
+    assert seen["parallel"]["body"]["search_queries"] == ["q"]
+    assert seen["parallel"]["body"]["advanced_settings"]["source_policy"] == {
+        "include_domains": ["example.com"]
+    }
+    assert seen["tavily"]["auth"] == "Bearer key-tavily"
+    with pytest.raises(WebSearchError, match="retry after 30"):
+        await search_web("limited", backend="tavily", max_cost_usd=1)
+
+
+@pytest.mark.asyncio
+async def test_paid_backend_without_key_is_explicit(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DOCPULL_EXA_API_KEY", raising=False)
+    monkeypatch.setenv("EXA_API_KEY", "not-for-docpull")
+    with pytest.raises(WebSearchError, match="DOCPULL_EXA_API_KEY"):
+        await search_web("q", backend="exa", max_cost_usd=1)

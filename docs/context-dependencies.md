@@ -86,6 +86,39 @@ crawl:
 - `docpull sync` reports `success`, `partial` (some documents landed but a page
   or source failed), or `failed`, and exits 0 only on `success`.
 
+## Search sources
+
+A search source locks a query's result set. Sync fetches the pinned result
+pages through the normal pipeline (robots, SSRF guards, rights); it never
+reruns the query.
+
+```bash
+docpull add --search "stripe api rate limits" --search-backend searxng
+docpull outdated                     # reruns the query: which results appeared or dropped out
+docpull update --discover            # rerun the query and re-pin the result set
+```
+
+```yaml
+sources:
+  - name: search-stripe-api-rate-limits
+    url: https://searxng.invalid/search?q=stripe+api+rate+limits   # names the query; never fetched
+    search:
+      query: stripe api rate limits
+      backend: searxng
+      max_results: 10
+      include_domains: [stripe.com]
+    discovered_urls: [...]
+```
+
+Free backends: `searxng` (your instance, `DOCPULL_SEARXNG_URL`), `marginalia`,
+and `index` (downloaded discovery shards, no network). Paid backends with your
+own key: `brave`, `exa`, `parallel`, `tavily`. They are never a default: each
+needs its key in `DOCPULL_BRAVE_API_KEY`, `DOCPULL_EXA_API_KEY`,
+`DOCPULL_PARALLEL_API_KEY` or `DOCPULL_TAVILY_API_KEY` (a key set for another
+tool is not picked up), and `budget.maximum_paid_cost_usd` in `docpull.yaml`
+must cover the per-query estimate. `docpull search --backend exa` takes
+`--max-cost-usd` the same way.
+
 ## Alias Catalog
 
 The bundled catalog includes high-value public docs sources such as `stripe`,

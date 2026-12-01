@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or single source, first-party first.
 - Context contracts: `needs` in `docpull.yaml`, `docpull claims --needs`, and the
   `context_needs` and `disputed_claims` CI gates (skipped unless configured).
+- Search sources: `docpull add --search QUERY --search-backend B` locks a query's
+  result set; `outdated` reports result drift; `update --discover` re-pins.
+- Paid search backends with your own key: Brave, Exa, Parallel, Tavily. Never on
+  by default; each needs a `DOCPULL_*_API_KEY` and a budget.
+- `docpull update --discover` reruns discovery before refetching.
 - Record metadata: `metadata.record` with `kind`, `publisher`, `author` and
   `first_party`, each with the rule that set it. `first_party` per source.
 

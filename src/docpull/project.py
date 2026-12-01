@@ -190,6 +190,22 @@ class ProjectSourceAuth(BaseModel):
         return self
 
 
+class ProjectSearchSpec(BaseModel):
+    """A search query whose result set is the source: locked like discovered URLs.
+
+    Sync fetches the pinned result URLs; ``docpull update --discover`` reruns the
+    query and re-pins; ``docpull outdated`` reports result drift.
+    """
+
+    query: str = Field(min_length=1, max_length=500)
+    backend: Literal["searxng", "marginalia", "index", "brave", "exa", "parallel", "tavily"]
+    max_results: int = Field(10, ge=1, le=20)
+    include_domains: list[str] = Field(default_factory=list)
+    exclude_domains: list[str] = Field(default_factory=list)
+
+    model_config = {"extra": "forbid"}
+
+
 class ProjectSource(BaseModel):
     """One durable source in a DocPull project."""
 
@@ -231,6 +247,8 @@ class ProjectSource(BaseModel):
     # Whether this source publishes about itself (a vendor's own docs or pricing).
     # ``None`` infers it per page; see ``record_meta.infer_first_party``.
     first_party: bool | None = None
+    # Lock a search result set instead of a crawl. See ``ProjectSearchSpec``.
+    search: ProjectSearchSpec | None = None
 
     model_config = {"extra": "forbid"}
 
@@ -323,7 +341,11 @@ class ProjectSource(BaseModel):
                 raise ValueError("crawl source url must be an absolute https URL")
             if self.single and self.discover:
                 raise ValueError("single-URL sources cannot use discovery")
+            if self.search is not None and self.single:
+                raise ValueError("search sources fetch their result set; single does not apply")
             return self
+        if self.search is not None:
+            raise ValueError("search applies to crawl sources only")
         if (
             self.single is not None
             or self.max_pages is not None
@@ -602,9 +624,22 @@ def run_add_cli(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="docpull add", description="Add a source to a DocPull project")
     parser.add_argument(
         "sources",
-        nargs="+",
+        nargs="*",
         help="HTTPS URL, bundled alias, typed source spec, or registry pack name@version",
     )
+    parser.add_argument(
+        "--search",
+        metavar="QUERY",
+        help="Add a search source: lock the query's result set and fetch those pages",
+    )
+    parser.add_argument(
+        "--search-backend",
+        choices=["searxng", "marginalia", "index", "brave", "exa", "parallel", "tavily"],
+        help="Backend for --search. Paid backends need a key and budget.maximum_paid_cost_usd",
+    )
+    parser.add_argument("--search-max-results", type=int, default=10)
+    parser.add_argument("--include-domain", action="append", default=[], dest="include_domains")
+    parser.add_argument("--exclude-domain", action="append", default=[], dest="exclude_domains")
     parser.add_argument("--name", help="Source name")
     parser.add_argument("--type", choices=SOURCE_TYPES, default="auto")
     parser.add_argument("--discover", action="store_true", help="Discover and store source URLs now")
@@ -657,6 +692,10 @@ def run_add_cli(argv: list[str] | None = None) -> int:
         help="Content age policy, e.g. 365d: pages whose own date is older count as aged",
     )
     args = parser.parse_args(argv)
+    if args.search is not None:
+        return _add_search_cli(args)
+    if not args.sources:
+        parser.error("give a source, or --search QUERY")
     fetch_options = {
         key: value
         for key, value in {
@@ -706,6 +745,39 @@ def run_add_cli(argv: list[str] | None = None) -> int:
         console.print(
             f"[green]Source added:[/green] {escape(source['name'])} -> {escape(source['url'])}{note}"
         )
+    return 0
+
+
+def _add_search_cli(args: argparse.Namespace) -> int:
+    console = Console()
+    if args.sources:
+        console.print("[red]Project error:[/red] --search takes no positional sources")
+        return 1
+    if not args.search_backend:
+        console.print("[red]Project error:[/red] --search needs --search-backend")
+        return 1
+    try:
+        payload = add_source(
+            "",
+            name=args.name,
+            search={
+                "query": args.search,
+                "backend": args.search_backend,
+                "max_results": args.search_max_results,
+                "include_domains": args.include_domains,
+                "exclude_domains": args.exclude_domains,
+            },
+            max_pages=args.max_pages,
+            stale_after=args.stale_after,
+        )
+    except ProjectError as err:
+        console.print("[red]Project error:[/red] " + escape(str(err)))
+        return 1
+    source = payload["source"]
+    console.print(
+        f"[green]Search source added:[/green] {escape(source['name'])} "
+        f"({len(source['discovered_urls'])} results pinned)"
+    )
     return 0
 
 
@@ -1115,9 +1187,16 @@ def add_source(
     render: str | None = None,
     stale_after: str | None = None,
     max_content_age: str | None = None,
+    search: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     project_root = find_project_root(root or Path.cwd())
     config = load_project_config(project_root)
+    if search:
+        from .search_sources import search_page_url
+
+        discover = True
+        url = url or search_page_url(search)
+        name = name or _unique_source_name(config.sources, "search-" + _slug(str(search["query"]))[:40])
     try:
         source = ProjectSource.model_validate(
             {
@@ -1134,6 +1213,7 @@ def add_source(
                 "render": render,
                 "stale_after": stale_after,
                 "max_content_age": max_content_age,
+                "search": search,
             }
         )
     except ValidationError as err:
@@ -1446,20 +1526,23 @@ def update_project(
     run_id: str | None = None,
     dry_run: bool = False,
     root: Path | None = None,
+    discover: bool = False,
 ) -> dict[str, Any]:
     """Refetch ``source_names`` (all when empty) and pin a lock covering every source.
 
     Unlike ``sync --source``, sources that are not named keep their locked
-    records, so the resulting run is complete and moves the lock.
+    records, so the resulting run is complete and moves the lock. ``discover``
+    re-runs discovery first, including the queries of search sources.
     """
     if not source_names:
-        return sync_project(run_id=run_id, dry_run=dry_run, root=root)
+        return sync_project(run_id=run_id, dry_run=dry_run, root=root, update_discovery=discover)
     return sync_project(
         source_names=source_names,
         carry_forward=True,
         run_id=run_id,
         dry_run=dry_run,
         root=root,
+        update_discovery=discover,
     )
 
 
@@ -1615,6 +1698,14 @@ def outdated_project(
                 "mode": resolved_mode,
                 "locked_document_count": len(locked),
             }
+            if source.search is not None:
+                from .search_sources import search_drift
+
+                try:
+                    entries.append({**entry, **search_drift(config, source)})
+                except ProjectError as err:
+                    entries.append({**entry, "status": "error", "error": str(err)})
+                continue
             if source.type in TYPED_PROJECT_SOURCE_TYPES and not full:
                 from .outdated_probe import probe_typed_source
 
@@ -1826,11 +1917,16 @@ def run_update_cli(argv: list[str] | None = None) -> int:
     parser.add_argument("names", nargs="*", help="Source names to refetch; omit to update all")
     parser.add_argument("--run-id", help="Explicit run ID")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--discover",
+        action="store_true",
+        help="Rediscover URLs first; reruns search-source queries and re-pins their results",
+    )
     parser.add_argument("--json", action="store_true", dest="json_output")
     args = parser.parse_args(argv)
     console = Console()
     try:
-        payload = update_project(args.names, run_id=args.run_id, dry_run=args.dry_run)
+        payload = update_project(args.names, run_id=args.run_id, dry_run=args.dry_run, discover=args.discover)
     except ProjectError as err:
         console.print("[red]Project error:[/red] " + escape(str(err)))
         return 1
@@ -2647,10 +2743,15 @@ async def _sync_source(
     skips: list[dict[str, Any]] = []
     robots_blocked = 0
     max_pages = source.effective_max_pages(config.crawl)
-    crawled_explicit = bool(source.is_single or source.discovered_urls)
+    crawled_explicit = bool(source.is_single or source.discovered_urls or source.search is not None)
     async with _fetcher_class()(fetch_config) as fetcher:
         if crawled_explicit:
-            urls = [source.url] if source.is_single else _unique_urls([source.url, *source.discovered_urls])
+            if source.is_single:
+                urls = [source.url]
+            elif source.search is not None:
+                urls = list(source.discovered_urls)  # the search page itself is never fetched
+            else:
+                urls = _unique_urls([source.url, *source.discovered_urls])
             if max_pages is not None:
                 urls = urls[:max_pages]
             for url in urls:
@@ -2913,11 +3014,18 @@ def _refresh_project_discovery(
                 )
             )
             continue
-        urls = asyncio.run(_discover_source_urls(project_root=project_root, config=config, source=source))
+        if source.search is not None:
+            from .search_sources import search_source_urls
+
+            urls = search_source_urls(config, source)
+        else:
+            urls = asyncio.run(_discover_source_urls(project_root=project_root, config=config, source=source))
         updated_sources.append(
             source.model_copy(
                 update={
-                    "discover": True,
+                    # A search source's result set stays pinned until an explicit
+                    # `update --discover`; sync never reruns the query.
+                    "discover": source.search is None,
                     "discovered_urls": urls,
                     "discovered_at": utc_now_iso(),
                 }
@@ -3316,7 +3424,7 @@ def save_project_config(root: Path, config: ProjectConfig) -> None:
         for field in _SOURCE_FETCH_OPTION_FIELDS:
             if source.get(field) is None or _fetch_option_default(field, source.get(field)):
                 source.pop(field, None)
-        for field in ("stale_after", "max_content_age", "first_party"):
+        for field in ("stale_after", "max_content_age", "first_party", "search"):
             if source.get(field) is None:
                 source.pop(field, None)
     text = yaml.safe_dump(data, sort_keys=False)

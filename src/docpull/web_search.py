@@ -1,11 +1,15 @@
-"""Web search through backends the user chooses: self-hosted SearXNG, Marginalia, or
-an offline discovery index.
+"""Web search through backends the user chooses: self-hosted SearXNG, Marginalia, an
+offline discovery index, or a paid provider with the user's own key.
 
-``search_web`` queries a backend the caller names explicitly, never a paid
-provider, then optionally fetches the top results through the local fetch
-pipeline so content keeps DocPull's SSRF and robots.txt protections. The
-``index`` backend searches downloaded discovery shards and sends no query
-over the network.
+``search_web`` queries a backend the caller names explicitly, then optionally
+fetches the top results through the local fetch pipeline so content keeps
+DocPull's SSRF and robots.txt protections. The ``index`` backend searches
+downloaded discovery shards and sends no query over the network.
+
+Paid backends (Brave, Exa, Parallel, Tavily) are never a default. They need the
+key in a DocPull-specific environment variable (``DOCPULL_BRAVE_API_KEY`` and so
+on, so a key set for another tool is never picked up) and a ``max_cost_usd``
+budget that covers the estimated cost of the query.
 """
 
 from __future__ import annotations
@@ -24,7 +28,23 @@ import aiohttp
 
 from . import __version__
 
-BACKENDS = ("searxng", "marginalia", "index")
+FREE_BACKENDS = ("searxng", "marginalia", "index")
+PAID_BACKENDS = ("brave", "exa", "parallel", "tavily")
+BACKENDS = (*FREE_BACKENDS, *PAID_BACKENDS)
+PAID_KEY_ENV = {
+    "brave": "DOCPULL_BRAVE_API_KEY",
+    "exa": "DOCPULL_EXA_API_KEY",
+    "parallel": "DOCPULL_PARALLEL_API_KEY",
+    "tavily": "DOCPULL_TAVILY_API_KEY",
+}
+# Conservative list-price estimates per query (USD). Budgets are checked against these.
+PAID_COST_PER_QUERY_USD = {"brave": 0.005, "exa": 0.005, "parallel": 0.005, "tavily": 0.008}
+PAID_URLS = {
+    "brave": "https://api.search.brave.com/res/v1/web/search",
+    "exa": "https://api.exa.ai/search",
+    "parallel": "https://api.parallel.ai/v1/search",
+    "tavily": "https://api.tavily.com/search",
+}
 MAX_RESULTS = 20
 SEARXNG_URL_ENV = "DOCPULL_SEARXNG_URL"
 MARGINALIA_KEY_ENV = "DOCPULL_MARGINALIA_KEY"
@@ -71,8 +91,14 @@ async def search_web(
     searxng_url: str | None = None,
     marginalia_key: str | None = None,
     index_dir: Path | None = None,
+    max_cost_usd: float | None = None,
+    api_key: str | None = None,
 ) -> SearchResponse:
-    """Search the web with an explicitly chosen backend."""
+    """Search the web with an explicitly chosen backend.
+
+    Paid backends need ``max_cost_usd`` at or above the per-query estimate and a
+    key (``api_key`` or the backend's ``DOCPULL_*_API_KEY`` variable).
+    """
     query = query.strip()
     if not query:
         raise WebSearchError("query must not be empty")
@@ -82,6 +108,18 @@ async def search_web(
         raise WebSearchError(f"max_results must be between 1 and {MAX_RESULTS}")
     include = [_domain(item) for item in include_domains or []]
     exclude = [_domain(item) for item in exclude_domains or []]
+
+    if backend in PAID_BACKENDS:
+        return await _paid_search(
+            backend,
+            query,
+            include=include,
+            exclude=exclude,
+            max_results=max_results,
+            include_content=include_content,
+            max_cost_usd=max_cost_usd,
+            api_key=api_key,
+        )
 
     if backend == "index":
         from .discovery_index import search_index
@@ -206,6 +244,180 @@ async def _get_json(
     return payload
 
 
+def paid_search_cost(backend: str, queries: int = 1) -> float:
+    return round(PAID_COST_PER_QUERY_USD[backend] * queries, 6)
+
+
+async def _paid_search(
+    backend: str,
+    query: str,
+    *,
+    include: list[str],
+    exclude: list[str],
+    max_results: int,
+    include_content: bool,
+    max_cost_usd: float | None,
+    api_key: str | None,
+) -> SearchResponse:
+    estimate = paid_search_cost(backend)
+    if max_cost_usd is None or max_cost_usd < estimate:
+        raise WebSearchError(
+            f"{backend} is a paid backend (about ${estimate} per query); "
+            "set a budget that covers it (--max-cost-usd, or budget.maximum_paid_cost_usd in a project)"
+        )
+    key = api_key or os.environ.get(PAID_KEY_ENV[backend])
+    if not key:
+        raise WebSearchError(f"{backend} needs an API key in {PAID_KEY_ENV[backend]}")
+    url = PAID_URLS[backend]
+    headers = {"User-Agent": f"docpull/{__version__} (+https://github.com/raintree-technology/docpull)"}
+    async with aiohttp.ClientSession(timeout=_TIMEOUT, headers=headers) as session:
+        if backend == "brave":
+            payload = await _request_json(
+                session,
+                "GET",
+                url,
+                backend="Brave",
+                params={"q": query, "count": str(max_results)},
+                headers={"X-Subscription-Token": key, "Accept": "application/json"},
+            )
+            web = payload.get("web")
+            items = web.get("results") if isinstance(web, dict) else None
+            raw = [
+                {
+                    "url": i.get("url"),
+                    "title": i.get("title"),
+                    "snippet": i.get("description"),
+                    "published": i.get("page_age"),
+                }
+                for i in items or []
+                if isinstance(i, dict)
+            ]
+        elif backend == "exa":
+            body: dict[str, Any] = {
+                "query": query,
+                "numResults": max_results,
+                "contents": {"highlights": True},
+            }
+            if include:
+                body["includeDomains"] = include
+            if exclude:
+                body["excludeDomains"] = exclude
+            payload = await _request_json(
+                session, "POST", url, backend="Exa", json_body=body, headers={"x-api-key": key}
+            )
+            raw = [
+                {
+                    "url": i.get("url"),
+                    "title": i.get("title"),
+                    "snippet": " ".join(h for h in i.get("highlights") or [] if isinstance(h, str)),
+                    "published": i.get("publishedDate"),
+                }
+                for i in payload.get("results") or []
+                if isinstance(i, dict)
+            ]
+        elif backend == "parallel":
+            body = {
+                "objective": query,
+                "search_queries": [query[:200]],
+                "advanced_settings": {"max_results": max_results},
+            }
+            if include or exclude:
+                policy: dict[str, list[str]] = {}
+                if include:
+                    policy["include_domains"] = include
+                if exclude:
+                    policy["exclude_domains"] = exclude
+                body["advanced_settings"]["source_policy"] = policy
+            payload = await _request_json(
+                session, "POST", url, backend="Parallel", json_body=body, headers={"x-api-key": key}
+            )
+            raw = [
+                {
+                    "url": i.get("url"),
+                    "title": i.get("title"),
+                    "snippet": " ".join(e for e in i.get("excerpts") or [] if isinstance(e, str)),
+                    "published": i.get("publish_date"),
+                }
+                for i in payload.get("results") or []
+                if isinstance(i, dict)
+            ]
+        else:
+            body = {"query": query, "max_results": max_results}
+            if include:
+                body["include_domains"] = include
+            if exclude:
+                body["exclude_domains"] = exclude
+            payload = await _request_json(
+                session,
+                "POST",
+                url,
+                backend="Tavily",
+                json_body=body,
+                headers={"Authorization": f"Bearer {key}"},
+            )
+            raw = [
+                {
+                    "url": i.get("url"),
+                    "title": i.get("title"),
+                    "snippet": i.get("content"),
+                    "score": i.get("score"),
+                    "published": i.get("published_date"),
+                }
+                for i in payload.get("results") or []
+                if isinstance(i, dict)
+            ]
+    hits: list[SearchHit] = []
+    seen: set[str] = set()
+    for item in raw:
+        hit = _hit({**item, "publishedDate": item.get("published")}, snippet_key="snippet")
+        if hit and hit.url not in seen and _allowed(hit.url, include, exclude):
+            seen.add(hit.url)
+            hits.append(hit)
+    hits = hits[:max_results]
+    if include_content:
+        hits = await _attach_content(hits)
+    return SearchResponse(
+        query=query,
+        backend=backend,
+        hits=hits,
+        warnings=[f"Paid query: about ${estimate} on your {backend} account."],
+    )
+
+
+async def _request_json(
+    session: aiohttp.ClientSession,
+    method: str,
+    url: str,
+    *,
+    backend: str,
+    headers: dict[str, str],
+    params: dict[str, str] | None = None,
+    json_body: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    try:
+        async with session.request(method, url, params=params, json=json_body, headers=headers) as response:
+            if response.status in {401, 403}:
+                raise WebSearchError(f"{backend} rejected the API key (HTTP {response.status})")
+            if response.status == 402:
+                raise WebSearchError(f"{backend} reports the account is out of credit (HTTP 402)")
+            if response.status == 429:
+                retry = response.headers.get("Retry-After")
+                raise WebSearchError(
+                    f"{backend} is rate limiting this key (HTTP 429)"
+                    + (f"; retry after {retry} seconds" if retry else "")
+                )
+            if response.status >= 400:
+                raise WebSearchError(f"{backend} returned HTTP {response.status}")
+            payload = await response.json(content_type=None)
+    except (aiohttp.ClientError, TimeoutError) as err:
+        raise WebSearchError(f"{backend} request failed: {type(err).__name__}: {err}") from err
+    except json.JSONDecodeError as err:
+        raise WebSearchError(f"{backend} returned invalid JSON") from err
+    if not isinstance(payload, dict):
+        raise WebSearchError(f"{backend} returned an unexpected response")
+    return payload
+
+
 def _hit(item: Any, *, snippet_key: str) -> SearchHit | None:
     if not isinstance(item, dict):
         return None
@@ -256,8 +468,8 @@ def create_search_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="docpull search",
         description=(
-            "Search the web through self-hosted SearXNG, Marginalia, or an offline discovery index; "
-            "no paid provider is used"
+            "Search the web through self-hosted SearXNG, Marginalia, an offline discovery index, "
+            "or a paid provider with your own key and a budget (brave, exa, parallel, tavily)"
         ),
     )
     parser.add_argument("query")
@@ -272,6 +484,11 @@ def create_search_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--searxng-url", help=f"SearXNG base URL (default: ${SEARXNG_URL_ENV})")
     parser.add_argument("--index-dir", type=Path, help="With --backend index, the installed shard directory")
+    parser.add_argument(
+        "--max-cost-usd",
+        type=float,
+        help="Required for paid backends: the most this query may cost (estimate per query is checked)",
+    )
     parser.add_argument("--json", action="store_true", dest="json_output")
     return parser
 
@@ -289,6 +506,7 @@ def run_search_cli(argv: list[str] | None = None) -> int:
                 include_content=args.include_content,
                 searxng_url=args.searxng_url,
                 index_dir=args.index_dir,
+                max_cost_usd=args.max_cost_usd,
             )
         )
     except WebSearchError as err:
