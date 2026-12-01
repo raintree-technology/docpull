@@ -231,6 +231,7 @@ constraint-dependencies = [
     "accelerate>=1.15.0",
     "soupsieve>=4.0.0",
     "virtualenv>=21.14.9",
+    "wcmatch>=11.2",
 ]
 
 [tool.ruff]
