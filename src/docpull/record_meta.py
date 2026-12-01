@@ -52,6 +52,7 @@ _KIND_BY_SOURCE_TYPE = {
     "standards": "standard",
     "dataset": "dataset",
     "transcript": "transcript",
+    "transcript_segment": "transcript",
     "wiki": "article",
     "product": "product",
     "policy": "policy",
@@ -75,6 +76,7 @@ _KIND_BY_PATH = (
         "docs",
         re.compile(r"/(?:docs?|documentation|guides?|reference|api|manual|learn|tutorials?)(?:/|$|\.)", re.I),
     ),
+    ("product", re.compile(r"/(?:products?|shop|store|item|dp)/[^/]+", re.I)),
 )
 
 
@@ -88,6 +90,8 @@ def infer_kind(url: str, source_type: str | None) -> tuple[str, str]:
             return kind, "url_path"
     if host.startswith(("docs.", "developer.", "developers.")):
         return "docs", "url_host"
+    if host.startswith(("blog.", "news.")) or host.endswith(".blog"):
+        return "article", "url_host"
     return "page", "default"
 
 

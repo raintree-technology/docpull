@@ -38,7 +38,7 @@ Every sync writes `.docpull/runs/<run>/claims.jsonl`, one claim per line:
   "source": {"url": "https://example.com/pricing", "domain": "example.com",
              "kind": "pricing", "first_party": true},
   "span": {"content_hash": "…", "char_start": 412, "char_end": 425, "text": "$20 per month"},
-  "extractor": {"rule": "price.amount_per", "confidence": 0.9, "version": 4}
+  "extractor": {"rule": "price.amount_per", "confidence": 0.9, "version": 5}
 }
 ```
 
@@ -63,6 +63,15 @@ Every sync writes `.docpull/runs/<run>/claims.jsonl`, one claim per line:
 | `version.current` | The current version | "The latest version is 4.2.1" |
 | `changelog.entry` | Dated changelog headings | "## 2027-01-10" on a changelog page |
 | `policy.clause` | Numbered clauses on policy pages | "2. Payment" (value is the clause text hash) |
+| `product.price` | A product page's one stated price | a line holding only `$49.99` |
+| `article.byline` | Author and published or updated date at the top of an article | "By Jane Doe", "Published March 3, 2026" |
+| `forum.accepted_answer` | The accepted answer on a thread (value is its text hash) | "## Accepted answer" |
+| `paper.metadata` | Identifier, DOI and publication date from a paper record | "- DOI: 10.1/x" |
+| `dataset.shape` | Row and column counts and column types from a dataset summary | "- Rows: 1200" |
+
+The last five fire only on their page kind (`metadata.record.kind`), so a
+byline-shaped line on a docs page claims nothing. Transcript records run the
+general rules, and their claims keep the segment start time in `span.at`.
 
 History and ranges are skipped on purpose: "was $15", "from $9", "starting at
 $0.40" are not current prices.

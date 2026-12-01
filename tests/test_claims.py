@@ -37,7 +37,7 @@ def _record(text: str, url: str = "https://example.com/pricing", **meta: Any) ->
 
 
 def _key(claim: dict[str, Any]) -> tuple[str, str, Any]:
-    value = None if claim["attribute"] == "clause_text" else claim["value"]
+    value = None if claim["attribute"] in {"clause_text", "accepted_answer"} else claim["value"]
     return claim["extractor"]["rule"], claim["attribute"], value
 
 
@@ -337,3 +337,12 @@ def test_syndication_groups_copies_across_sites_earliest_first() -> None:
     assert copy["role"] == "copy" and original["role"] == "original"
     assert copy["original"] == "https://origin.example.com/post" == original["original"]
     assert "syndication" not in records[2]["metadata"].get("record", {})
+
+
+def test_transcript_claims_keep_segment_time() -> None:
+    text = (
+        "# Transcript segment 3 (00:01:05.000-00:01:20.000)\n\n- Source: x\n- Segment: s3\n"
+        "- Start: 00:01:05.000\n- End: 00:01:20.000\n\nThe rate limit is 100 requests per minute."
+    )
+    claims = extract_claims(_record(text, "https://talks.example/keynote.vtt#segment-3", kind="transcript"))
+    assert claims and all(c["span"]["at"] == "00:01:05.000" for c in claims)

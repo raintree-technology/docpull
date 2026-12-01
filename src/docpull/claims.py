@@ -29,7 +29,7 @@ from .headings import heading_index
 from .query_conflicts import fact_spans
 
 CLAIMS_SCHEMA_VERSION = 1
-EXTRACTOR_VERSION = 4
+EXTRACTOR_VERSION = 5
 DEFAULT_MIN_CONFIDENCE = 0.85
 
 # Precision measured on tests/fixtures/claims/*.jsonl (see scripts/eval_heuristics.py).
@@ -44,6 +44,11 @@ RULE_CONFIDENCE: dict[str, float] = {
     "version.current": 0.95,
     "changelog.entry": 0.95,
     "policy.clause": 0.95,
+    "product.price": 0.9,
+    "article.byline": 0.9,
+    "forum.accepted_answer": 0.9,
+    "paper.metadata": 0.95,
+    "dataset.shape": 0.95,
 }
 
 _MONTHS = (
@@ -510,6 +515,210 @@ def _policy_clause_claims(builder: _Builder) -> None:
         builder.claims[-1]["clause_title"] = parsed.group("title").strip(" #*")
 
 
+# --- per-kind rules ----------------------------------------------------------
+# Each fires only on its page kind (``metadata.record.kind``), so a byline-shaped
+# line on a docs page or a lone price on a blog post claims nothing.
+
+_LONE_PRICE_RE = re.compile(
+    r"^[ \t]*(?:\*\*)?(?:(?P<label>price|our price|sale price|list price|now)\s*:?\s*)?(?:\*\*)?\s*"
+    r"(?P<cur>[$€£])\s?(?P<amount>\d{1,3}(?:,\d{3})+(?:\.\d{2})?|\d+(?:\.\d{2})?)"
+    r"(?:\s*(?P<code>USD|EUR|GBP))?\s*(?:\*\*)?[ \t]*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def _product_claims(builder: _Builder) -> None:
+    """A product page's price: a line that states one price and nothing else."""
+    if builder.kind != "product":
+        return
+    for match in _LONE_PRICE_RE.finditer(builder.content):
+        line_start = builder.content.rfind("\n", 0, match.start()) + 1
+        if "~~" in builder.content[line_start : match.end()]:
+            continue  # struck-through "was" price
+        amount = float(match.group("amount").replace(",", ""))
+        unit = match.group("cur")
+        builder.add(
+            rule="product.price",
+            start=match.start("cur"),
+            end=match.end("amount"),
+            attribute="price",
+            value=_display(amount),
+            unit=unit,
+            entity=clean_entity_name(builder.title) or builder.host,
+            normalized=round(amount, 6),
+        )
+
+
+_BYLINE_RE = re.compile(
+    r"^[ \t>*_]*(?:[Bb]y|[Ww]ritten by|[Aa]uthor:)[ \t]+(?:\[)?"
+    r"(?P<name>[A-Z][\w'’.-]+(?:[ \t]+[A-Z][\w'’.-]+){0,3})"
+    r"(?:\]\([^)]*\))?[ \t]*(?:[,|·•–-].*)?$",
+    re.MULTILINE,
+)
+_ARTICLE_DATE_RE = re.compile(
+    rf"^[ \t>*_]*(?P<which>published|posted|updated|last updated)(?:[ \t]+on)?[ \t]*:?[ \t]*{DATE_PATTERN}",
+    re.IGNORECASE | re.MULTILINE,
+)
+_AUTHOR_LINK_RE = re.compile(
+    r"\[(?P<name>[A-Z][^\]\n]{1,58})\]\((?:https?://[^)\s]*)?/(?:author|authors|people|profile)/[^)\s]+"
+    r"(?:[ \t]+\"[^\"]*\")?\)"
+)
+_LONE_DATE_RE = re.compile(rf"^[ \t*_]*{DATE_PATTERN}[ \t*_]*$", re.IGNORECASE | re.MULTILINE)
+_HEAD_CHARS = 1500
+
+
+def _article_claims(builder: _Builder) -> None:
+    """Author and publication dates from the byline block at the top of an article."""
+    if builder.kind != "article":
+        return
+    head = builder.content[:_HEAD_CHARS]
+    entity = clean_entity_name(builder.title) or builder.host
+    for match in _BYLINE_RE.finditer(head):
+        builder.add(
+            rule="article.byline",
+            start=match.start("name"),
+            end=match.end("name"),
+            attribute="author",
+            value=match.group("name").strip(),
+            entity=entity,
+        )
+    for match in _AUTHOR_LINK_RE.finditer(head):
+        builder.add(
+            rule="article.byline",
+            start=match.start("name"),
+            end=match.end("name"),
+            attribute="author",
+            value=match.group("name").strip(),
+            entity=entity,
+        )
+    lone = _LONE_DATE_RE.search(head)
+    if lone and not _ARTICLE_DATE_RE.search(head):
+        date = parse_date(lone.group("date"))
+        if date:
+            builder.add(
+                rule="article.byline",
+                start=lone.start("date"),
+                end=lone.end("date"),
+                attribute="published_on",
+                value=date,
+                entity=entity,
+            )
+    for match in _ARTICLE_DATE_RE.finditer(head):
+        date = parse_date(match.group("date"))
+        if not date:
+            continue
+        which = match.group("which").casefold()
+        builder.add(
+            rule="article.byline",
+            start=match.start(),
+            end=match.end(),
+            attribute="updated_on" if "updated" in which else "published_on",
+            value=date,
+            entity=entity,
+        )
+
+
+_ACCEPTED_RE = re.compile(
+    r"^[ \t]*(?:#{1,6}[ \t]+)?(?:[✓✔☑][ \t]*)?(?:\*\*)?"
+    r"(?:accepted answer|accepted solution|marked as (?:the )?(?:answer|solution)|solution)"
+    r"(?:\*\*)?[ \t]*:?[ \t]*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def _forum_claims(builder: _Builder) -> None:
+    """The accepted answer on a forum thread; the value is the answer text hash."""
+    if builder.kind != "forum":
+        return
+    text = builder.content
+    for match in _ACCEPTED_RE.finditer(text):
+        body_start = match.end()
+        stop = re.search(r"\n#{1,6}[ \t]|\n\n\n", text[body_start:])
+        body_end = body_start + stop.start() if stop else len(text)
+        body = " ".join(text[body_start:body_end].split())
+        if len(body) < 20:
+            continue
+        builder.add(
+            rule="forum.accepted_answer",
+            start=match.start(),
+            end=body_end,
+            attribute="accepted_answer",
+            value=_digest(body)[:16],
+            entity=clean_entity_name(builder.title) or builder.host,
+        )
+
+
+_FIELD_LINE_RE = re.compile(r"^- (?P<field>[A-Z][A-Za-z ]+):[ \t]+(?P<value>.+?)[ \t]*$", re.MULTILINE)
+_PAPER_FIELDS = {"Published": "published_on", "DOI": "doi", "Identifier": "identifier"}
+
+
+def _paper_claims(builder: _Builder) -> None:
+    """Identifier, DOI and publication date from a paper record's field list."""
+    if builder.kind != "paper":
+        return
+    entity = clean_entity_name(builder.title) or builder.host
+    for match in _FIELD_LINE_RE.finditer(builder.content[:_HEAD_CHARS]):
+        attribute = _PAPER_FIELDS.get(match.group("field"))
+        raw = match.group("value").strip("` ")
+        if not attribute or not raw or raw.casefold() in {"unknown", "none"}:
+            continue
+        value = parse_date(raw) if attribute == "published_on" else raw
+        if value:
+            builder.add(
+                rule="paper.metadata",
+                start=match.start("value"),
+                end=match.end("value"),
+                attribute=attribute,
+                value=value,
+                entity=entity,
+            )
+
+
+_COLUMN_LINE_RE = re.compile(r"^- `(?P<name>[^`\n]+)`: types=(?P<types>[^;\n]*);", re.MULTILINE)
+
+
+def _dataset_claims(builder: _Builder) -> None:
+    """Row and column counts and per-column types from a dataset summary."""
+    if builder.kind != "dataset":
+        return
+    entity = clean_entity_name(re.sub(r"^Dataset:\s*", "", builder.title)) or builder.host
+    for match in _FIELD_LINE_RE.finditer(builder.content):
+        field = match.group("field")
+        if field not in {"Rows", "Columns"} or not match.group("value").isdigit():
+            continue
+        builder.add(
+            rule="dataset.shape",
+            start=match.start("value"),
+            end=match.end("value"),
+            attribute="row_count" if field == "Rows" else "column_count",
+            value=int(match.group("value")),
+            entity=entity,
+        )
+    for match in _COLUMN_LINE_RE.finditer(builder.content):
+        builder.add(
+            rule="dataset.shape",
+            start=match.start("types"),
+            end=match.end("types"),
+            attribute="column_type",
+            value=match.group("types").strip(),
+            scope={"column": match.group("name")},
+            entity=entity,
+        )
+
+
+_SEGMENT_START_RE = re.compile(r"^- Start:[ \t]+(?P<at>\d[\d:.,]*)[ \t]*$", re.MULTILINE)
+
+
+def _mark_transcript_time(claims: list[dict[str, Any]], builder: _Builder) -> None:
+    """Transcript claims keep the segment's start time, so a citation can seek to it."""
+    if builder.kind != "transcript":
+        return
+    found = _SEGMENT_START_RE.search(builder.content[:_HEAD_CHARS])
+    if found:
+        for claim in claims:
+            claim["span"]["at"] = found.group("at")
+
+
 def _display(value: float) -> int | float:
     return int(value) if value == int(value) else value
 
@@ -545,10 +754,16 @@ def extract_claims(
         _version_claims,
         _changelog_claims,
         _policy_clause_claims,
+        _product_claims,
+        _article_claims,
+        _forum_claims,
+        _paper_claims,
+        _dataset_claims,
     ):
         rule(builder)
     claims = builder.finish(min_confidence)
     _apply_valid_time(claims, builder.content)
+    _mark_transcript_time(claims, builder)
     return claims
 
 
