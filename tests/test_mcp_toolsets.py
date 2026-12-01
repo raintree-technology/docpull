@@ -218,3 +218,16 @@ async def test_streamable_http_lists_filters_and_guards(monkeypatch: pytest.Monk
             "/mcp", headers={**headers, "origin": "https://evil.example"}, json={}
         )
         assert cross_origin.status_code == 403
+
+
+def test_server_instructions_only_name_enabled_tools() -> None:
+    full = mcp_server.server_instructions()
+    assert "explain_routes" in full and "reduced toolset" not in full
+    core = mcp_server.server_instructions(mcp_tools_for_toolsets({"core"}))
+    assert "context_query" in core and "ensure_docs" in core
+    for absent in ("explain_routes", "add_source", "pack_search", "project_outdated", "project_sync"):
+        assert absent not in core
+    assert "--toolset all" in core
+    project = mcp_server.server_instructions(mcp_tools_for_toolsets({"project"}))
+    assert "project_outdated" in project and "--allow-project-writes" in project
+    assert "ensure_docs" not in project

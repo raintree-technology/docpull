@@ -53,6 +53,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   links and robots.txt `License:` lines, JSON-LD paywall markers. HTTP 402
   (pay-per-crawl) pages are skipped as `payment_required` with the asking price
   recorded; DocPull never pays.
+- MCP server instructions name only the tools the running toolset exposes.
+- The Claude Code and Codex plugins start the MCP server with the `core` and
+  `project` toolsets; `DOCPULL_MCP_TOOLSET` overrides.
 
 ### Fixed
 

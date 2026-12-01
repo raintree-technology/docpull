@@ -2,13 +2,18 @@
 
 import { spawn } from "node:child_process";
 
-const child = spawn("docpull", ["mcp", ...process.argv.slice(2)], {
+// Plugins load the smaller core and project toolsets unless the user picked one.
+const args = process.argv.slice(2);
+const picked = args.some((arg) => arg === "--toolset" || arg.startsWith("--toolset="));
+const toolset = picked || process.env.DOCPULL_MCP_TOOLSET ? [] : ["--toolset", "core,project"];
+
+const child = spawn("docpull", ["mcp", ...toolset, ...args], {
   stdio: "inherit",
 });
 
 child.on("error", (error) => {
   if (error.code === "ENOENT" || error.code === "EACCES") {
-    console.error("pipx install 'docpull[mcp]==6.9.0'");
+    console.error("pipx install 'docpull[mcp]==6.11.0'");
     process.exitCode = 127;
     return;
   }

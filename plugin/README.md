@@ -40,9 +40,10 @@ In Codex, install the plugin from the configured marketplace or a local plugin
 source. The plugin starts the `docpull mcp` stdio server and exposes the
 `docpull-research` skill.
 
-To register the server yourself with fewer tools, run `docpull mcp --toolset core`
-(query, impact, read, and fetch tools). Toolsets are `core`, `project`, `packs`,
-and `all` (the default); see the [MCP server](../README.md#mcp-server) section.
+The plugin starts the server with the `core` and `project` toolsets (query,
+impact, read, fetch and project tools). Set `DOCPULL_MCP_TOOLSET=all` in your
+environment for every tool. Registering `docpull mcp` yourself defaults to
+`all`; see the [MCP server](../README.md#mcp-server) section.
 
 ## Try one source
 

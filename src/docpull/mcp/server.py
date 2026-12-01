@@ -79,6 +79,7 @@ from ..surface import (
     MCP_TOOL_TOOLSETS,
     MCP_TOOLSETS,
     PRUNED_MCP_TOOLS,
+    PUBLIC_MCP_TOOLS,
     McpToolset,
     mcp_tools_for_toolsets,
     parse_mcp_toolsets,
@@ -98,20 +99,69 @@ from .tools import (
 
 logger = logging.getLogger(__name__)
 
-SERVER_INSTRUCTIONS = (
-    "Call list_sources to discover aliases before ensure_docs. "
-    "Use ensure_docs for a whole named web source (cached 7 days), fetch_url for one "
-    "ad-hoc HTTPS page. After ensure_docs, use grep_docs to find passages "
-    "and read_doc to pull the surrounding lines. grep_docs/read_doc are historical "
-    "tool names that work on cached Markdown from any fetched source. Use add_source / "
-    "remove_source to manage the user-defined registry. "
-    "Call explain_routes before paid-capable work: it returns the cost-ordered route ladder, "
-    "budget semantics (budget=0 blocks paid-capable routes), and provider key availability. "
-    "Every tool advertises its cost contract in _meta['docpull/cost'] and a 'Cost:' line at the "
-    "top of its description; only render_url cloud runtimes are paid-capable. Structured results "
-    "include response_token_estimate (chars/4) for context budgeting. Set DOCPULL_MCP_COMPACT_TEXT=1 "
-    "in the server environment for token-efficient fetch_url/grep_docs/read_doc responses."
+_INSTRUCTION_LINES: tuple[tuple[frozenset[str], str], ...] = (
+    (frozenset({"list_sources", "ensure_docs"}), "Call list_sources to discover aliases before ensure_docs."),
+    (
+        frozenset({"ensure_docs", "fetch_url"}),
+        "Use ensure_docs for a whole named web source (cached 7 days), fetch_url for one ad-hoc HTTPS page.",
+    ),
+    (
+        frozenset({"grep_docs", "read_doc"}),
+        "Use grep_docs to find passages in cached Markdown from any fetched source and read_doc to pull "
+        "the surrounding lines (the names are historical; they work on any web source).",
+    ),
+    (
+        frozenset({"context_query"}),
+        "In a DocPull project, context_query answers from locked, cited evidence offline; prefer it over "
+        "a live fetch when the project already depends on the source.",
+    ),
+    (
+        frozenset({"context_impact"}),
+        "Pass saved citations to context_impact to learn which are still current, reworded, stale or "
+        "contradicted after an update.",
+    ),
+    (
+        frozenset({"project_status", "project_outdated"}),
+        "project_status reports the lock and latest run; project_outdated compares live sources "
+        "with the lock.",
+    ),
+    (
+        frozenset({"project_sync"}),
+        "project_install, project_sync and project_update write the lock and are refused unless the server "
+        "runs with --allow-project-writes.",
+    ),
+    (frozenset({"add_source", "remove_source"}), "Use add_source / remove_source to manage user aliases."),
+    (
+        frozenset({"pack_search"}),
+        "For a local context pack, pack_search, pack_citations and pack_brief read it without network.",
+    ),
+    (
+        frozenset({"explain_routes"}),
+        "Call explain_routes before paid-capable work: it returns the cost-ordered route ladder, budget "
+        "semantics (budget=0 blocks paid-capable routes), and provider key availability.",
+    ),
 )
+_INSTRUCTION_FOOTER = (
+    "Every tool advertises its cost contract in _meta['docpull/cost'] and a 'Cost:' line at the top of "
+    "its description; only render_url cloud runtimes are paid-capable. Structured results include "
+    "response_token_estimate (chars/4) for context budgeting. Set DOCPULL_MCP_COMPACT_TEXT=1 in the "
+    "server environment for token-efficient fetch_url/grep_docs/read_doc responses."
+)
+
+
+def server_instructions(enabled: frozenset[str] | set[str] | None = None) -> str:
+    """Server instructions that only name tools the running toolset exposes."""
+    tools = PUBLIC_MCP_TOOLS if enabled is None else frozenset(enabled)
+    lines = [text for needed, text in _INSTRUCTION_LINES if needed <= tools]
+    if not tools >= PUBLIC_MCP_TOOLS:
+        lines.append(
+            "This server runs a reduced toolset; restart with `docpull mcp --toolset all` for every tool."
+        )
+    lines.append(_INSTRUCTION_FOOTER)
+    return " ".join(lines)
+
+
+SERVER_INSTRUCTIONS = server_instructions()
 
 
 def _advertise_tool_cost(tool: Any) -> Any:
@@ -1783,7 +1833,9 @@ def _create_server() -> Any | None:
         return None
 
     server: Server = Server(  # type: ignore[no-any-unimported]
-        "docpull", version=__version__, instructions=SERVER_INSTRUCTIONS
+        "docpull",
+        version=__version__,
+        instructions=server_instructions(mcp_tools_for_toolsets(_enabled_toolsets)),
     )
 
     @server.list_tools()  # type: ignore[misc,no-untyped-call]
