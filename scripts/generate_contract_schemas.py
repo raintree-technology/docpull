@@ -13,6 +13,8 @@ sys.path.insert(0, str(ROOT / "src"))
 from docpull.contracts import CONTRACT_MODELS  # noqa: E402
 
 SCHEMA_DIR = ROOT / "src" / "docpull" / "schemas"
+# Published specs written by hand, not generated from a model; kept and never rewritten.
+HAND_WRITTEN = frozenset({"context-lock.v1.schema.json"})
 
 
 def expected_schemas() -> dict[Path, str]:
@@ -31,7 +33,11 @@ def check() -> int:
         for path, expected in expected_schemas().items()
         if not path.exists() or path.read_text(encoding="utf-8") != expected
     ]
-    unexpected = sorted(path for path in SCHEMA_DIR.glob("*.schema.json") if path not in expected_schemas())
+    unexpected = sorted(
+        path
+        for path in SCHEMA_DIR.glob("*.schema.json")
+        if path not in expected_schemas() and path.name not in HAND_WRITTEN
+    )
     if drifted or unexpected:
         print("Contract schemas are stale:", file=sys.stderr)
         for path in [*drifted, *unexpected]:
@@ -47,7 +53,7 @@ def write() -> int:
     for path, content in expected.items():
         path.write_text(content, encoding="utf-8")
     for path in SCHEMA_DIR.glob("*.schema.json"):
-        if path not in expected:
+        if path not in expected and path.name not in HAND_WRITTEN:
             path.unlink()
     print(f"Wrote {len(expected)} contract schemas to {SCHEMA_DIR.relative_to(ROOT)}.")
     return 0

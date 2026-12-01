@@ -219,8 +219,17 @@ class BudgetPolicy(BaseModel):
     model_config = {"extra": "forbid"}
 
 
+class RightsPolicy(BaseModel):
+    """What locked pages may declare about use (``metadata.record.rights``)."""
+
+    block_paywalled: bool = False
+    require_license: bool = False
+
+    model_config = {"extra": "forbid"}
+
+
 class PolicyConfig(BaseModel):
-    """Reusable source, provider, auth, render, freshness, and redaction policy."""
+    """Reusable source, provider, auth, render, freshness, rights, and redaction policy."""
 
     schema_version: Literal[1] = 1
     allowed_domains: list[str] = Field(default_factory=list)
@@ -235,6 +244,7 @@ class PolicyConfig(BaseModel):
     redaction: RedactionPolicy = Field(default_factory=RedactionPolicy)
     freshness: FreshnessPolicy = Field(default_factory=FreshnessPolicy)
     budget: BudgetPolicy = Field(default_factory=BudgetPolicy)
+    rights: RightsPolicy = Field(default_factory=RightsPolicy)
 
     model_config = {"extra": "forbid"}
 
@@ -345,6 +355,10 @@ class PolicyConfig(BaseModel):
             lines.append(f"provider cost guard: ${self.providers.max_estimated_cost_usd:.4f}")
         if self.budget.maximum_paid_cost_usd is not None:
             lines.append(f"paid budget: ${self.budget.maximum_paid_cost_usd:.4f}")
+        if self.rights.block_paywalled:
+            lines.append("rights: paywalled pages are not allowed in a lock")
+        if self.rights.require_license:
+            lines.append("rights: every locked page must declare a license")
         lines.append(
             "rendering: "
             f"{self.render.mode} via {self.render.backend}"

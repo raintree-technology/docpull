@@ -52,6 +52,7 @@ class CIThresholds:
     max_stale_citations: int = 0
     citation_semantic: bool = False
     max_disputed_claims: int | None = None
+    policy: str | None = None
 
 
 def run_context_ci_cli(argv: list[str] | None = None) -> int:
@@ -108,6 +109,11 @@ def run_context_ci_cli(argv: list[str] | None = None) -> int:
         help="Project mode: allowed claim groups where sources disagree (unset skips the gate)",
     )
     parser.add_argument(
+        "--policy",
+        type=Path,
+        help="Project mode: org policy file the locked run must satisfy (domains, rights, age, budget)",
+    )
+    parser.add_argument(
         "--citation-semantic",
         action="store_true",
         help="Check saved citations with a local embedding model too (needs docpull[vectors])",
@@ -147,6 +153,7 @@ def run_context_ci_cli(argv: list[str] | None = None) -> int:
                 "max_stale_citations": args.max_stale_citations,
                 "citation_semantic": args.citation_semantic,
                 "max_disputed_claims": args.max_disputed_claims,
+                "policy": str(args.policy.resolve()) if args.policy else None,
             },
         )
     except ContextCIError as err:
@@ -252,6 +259,7 @@ def run_context_ci(
     gates.append(_citation_impact_gate(target, pack_dir, thresholds))
     if target["mode"] == "project":
         gates.extend(_claims_gates(target, thresholds))
+        gates.extend(_org_policy_gates(target, thresholds))
 
     if sync_payload:
         gates.append(_gate("project_sync", "pass", "Project sync completed before CI.", details=sync_payload))
@@ -396,6 +404,7 @@ def _resolve_thresholds(
         max_disputed_claims=_optional_int(
             _coalesce(cli.get("max_disputed_claims"), config_values.get("max_disputed_claims"), None)
         ),
+        policy=_coalesce(cli.get("policy"), config_values.get("policy"), None),
     )
 
 
@@ -766,6 +775,7 @@ def _build_report(
                 if thresholds.max_disputed_claims is not None
                 else {}
             ),
+            **({"policy": thresholds.policy} if thresholds.policy else {}),
         },
         "gates": gates,
         "artifacts": {
@@ -1060,3 +1070,70 @@ def _coalesce(*values: Any) -> Any:
 
 def _read_ndjson(path: Path) -> list[dict[str, Any]]:
     return read_ndjson(path, error=ContextCIError)
+
+
+def _org_policy_gates(target: dict[str, Any], thresholds: CIThresholds) -> list[dict[str, Any]]:
+    """``org_policy``: the locked run against a shared policy file. Skipped unless configured.
+
+    Checks each locked page's domain and path, the rights it declared
+    (``rights.block_paywalled``, ``rights.require_license``), its age
+    (``freshness.max_age_seconds``), and that the project's paid budget stays
+    within ``budget.maximum_paid_cost_usd``.
+    """
+    if not thresholds.policy:
+        return []
+    from datetime import UTC, datetime
+
+    from .policy import PolicyConfig, PolicyError
+    from .project import ProjectError, load_project_config
+
+    root = Path(target["project_root"])
+    policy_path = Path(thresholds.policy)
+    if not policy_path.is_absolute():
+        policy_path = root / policy_path
+    try:
+        policy = PolicyConfig.from_file(policy_path)
+        config = load_project_config(root)
+    except (PolicyError, ProjectError) as err:
+        return [_gate("org_policy", "fail", f"Org policy could not be loaded: {err}")]
+    run_id = target.get("latest_run_id")
+    documents = root / ".docpull" / "runs" / str(run_id) / "documents.jsonl" if run_id else None
+    records = []
+    if documents is not None and documents.exists():
+        records = [
+            json.loads(line) for line in documents.read_text(encoding="utf-8").splitlines() if line.strip()
+        ]
+    violations: list[dict[str, Any]] = []
+    now = datetime.now(UTC)
+    for record in records:
+        url = str(record.get("url") or "")
+        allowed, reason = policy.allows_url(url)
+        if not allowed:
+            violations.append({"url": url, "rule": reason})
+        metadata = _dict_value(record.get("metadata"))
+        rights = _dict_value(_dict_value(metadata.get("record")).get("rights"))
+        if policy.rights.block_paywalled and rights.get("paywalled"):
+            violations.append({"url": url, "rule": "paywalled"})
+        if policy.rights.require_license and not (rights.get("license_url") or rights.get("rsl_license_url")):
+            violations.append({"url": url, "rule": "no_declared_license"})
+        if policy.freshness.max_age_seconds is not None and record.get("fetched_at"):
+            try:
+                fetched = datetime.fromisoformat(str(record["fetched_at"]).replace("Z", "+00:00"))
+            except ValueError:
+                fetched = None
+            if fetched is not None and (now - fetched).total_seconds() > policy.freshness.max_age_seconds:
+                violations.append({"url": url, "rule": "older_than_max_age"})
+    limit = policy.budget.maximum_paid_cost_usd
+    project_budget = config.budget.maximum_paid_cost_usd
+    if limit is not None and (project_budget or 0) > limit:
+        violations.append({"rule": "budget_above_policy", "project": project_budget, "policy": limit})
+    return [
+        _gate(
+            "org_policy",
+            "fail" if violations else "pass",
+            f"{len(violations)} org policy violation(s) in {len(records)} locked pages."
+            if violations
+            else f"{len(records)} locked pages satisfy {policy_path.name}.",
+            details={"policy": str(policy_path), "violations": violations[:100]},
+        )
+    ]

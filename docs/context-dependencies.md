@@ -758,6 +758,23 @@ docpull ci --predictions agent-output.jsonl
 ```
 
 Project thresholds can be set under the optional `ci:` key in `docpull.yaml`.
+
+An org policy file (the `docpull policy` format) can be shared across repos and
+checked against every locked page by the `org_policy` gate: allowed and denied
+domains and paths, `freshness.max_age_seconds`, `budget.maximum_paid_cost_usd`
+(the project's budget may not exceed it), and declared rights:
+
+```yaml
+# org-policy.yaml
+allowed_domains: [stripe.com, docs.github.com]
+freshness: {max_age_seconds: 2592000}
+budget: {maximum_paid_cost_usd: 5}
+rights: {block_paywalled: true, require_license: false}
+```
+
+```bash
+docpull ci --policy ../org/org-policy.yaml   # or ci.policy in docpull.yaml
+```
 See [Context CI](context-ci.md) for the full workflow and GitHub Actions
 recipe, and [Context Pack Contract v3](context-pack-contract-v3.md) for the
 artifact shape Context CI expects.

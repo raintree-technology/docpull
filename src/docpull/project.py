@@ -457,6 +457,8 @@ class ProjectCIConfig(BaseModel):
     max_stale_citations: int = Field(0, ge=0)
     # Fail when more than this many claim groups disagree across sources. Unset skips the gate.
     max_disputed_claims: int | None = Field(None, ge=0)
+    # An org policy file (docpull policy format) the locked run must satisfy. Unset skips the gate.
+    policy: str | None = None
 
     model_config = {"extra": "forbid"}
 
@@ -3481,8 +3483,10 @@ def save_project_config(root: Path, config: ProjectConfig) -> None:
         data.pop("needs", None)
     if data.get("retention") is None:
         data.pop("retention", None)
-    if isinstance(data.get("ci"), dict) and data["ci"].get("max_disputed_claims") is None:
-        data["ci"].pop("max_disputed_claims", None)
+    if isinstance(data.get("ci"), dict):
+        for field in ("max_disputed_claims", "policy"):
+            if data["ci"].get(field) is None:
+                data["ci"].pop(field, None)
     crawl = data.get("crawl")
     if isinstance(crawl, dict):
         for field, default in _CRAWL_TIDY_DEFAULTS.items():

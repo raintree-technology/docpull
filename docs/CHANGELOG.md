@@ -57,6 +57,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   accepted answers, paper identifiers, dataset shape. Transcript claims keep the
   segment time. Blog and news hosts are classed as articles, `/products/` pages
   as products.
+- Org policy gate: `docpull ci --policy FILE` (or `ci.policy`) checks every
+  locked page against a shared policy file: domains, paths, age, budget, and
+  new `rights.block_paywalled` / `rights.require_license` rules.
 - Retention and legal holds: `retention` in `docpull.yaml` sets `docpull gc`
   defaults; `docpull hold add|release|list` keeps runs through every gc.
 - `docpull inventory --format cyclonedx|spdx` writes the locked web context
