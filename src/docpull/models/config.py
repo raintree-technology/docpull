@@ -766,6 +766,12 @@ class DocpullConfig(BaseModel):
     cache: CacheConfig = Field(default_factory=CacheConfig)
     render: RenderConfig = Field(default_factory=RenderConfig)
     budget: BudgetConfig = Field(default_factory=BudgetConfig)
+    fetch_backend: Literal["crawl4ai", "firecrawl", "jina", "context-dev", "parallel", "tavily"] | None = (
+        Field(
+            None,
+            description="Bring-your-own-key fetch backend. Never on by default; paid ones need a budget.",
+        )
+    )
 
     # Logging
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = Field(

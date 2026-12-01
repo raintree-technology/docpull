@@ -112,6 +112,18 @@ def create_monitor_parser() -> argparse.ArgumentParser:
     report.add_argument("name")
     report.add_argument("--json", action="store_true", dest="json_output")
 
+    hooks = subparsers.add_parser(
+        "hooks",
+        help="Receive vendor monitor webhooks and refetch the project sources they name",
+    )
+    hooks.add_argument("--project", type=Path, default=Path("."), help="Project root")
+    hooks.add_argument("--host", default="127.0.0.1")
+    hooks.add_argument("--port", type=int, default=8787)
+    hooks.add_argument(
+        "--token-env",
+        default="DOCPULL_HOOK_TOKEN",
+        help="Environment variable holding the shared token (16+ characters)",
+    )
     snippet = subparsers.add_parser("scheduler-snippet", help="Generate local scheduler examples")
     snippet.add_argument("name")
     snippet.add_argument(
@@ -129,6 +141,17 @@ def run_monitor_cli(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     console = Console()
     try:
+        if args.command == "hooks":
+            import os
+
+            from .monitor_hooks import serve
+
+            token = os.environ.get(args.token_env, "")
+            if len(token) < 16:
+                raise MonitorError(f"set {args.token_env} to a shared token of 16+ characters")
+            console.print(f"Listening on http://{args.host}:{args.port}/hooks/<token>")
+            serve(args.project.resolve(), token=token, host=args.host, port=args.port)
+            return 0
         if args.command == "init":
             payload = init_monitor(
                 args.name,

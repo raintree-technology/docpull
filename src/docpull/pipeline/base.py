@@ -57,6 +57,8 @@ class PageContext:
     retry_after_seconds: float | None = None
     content_type: str | None = None
     bytes_downloaded: int = 0
+    # Markdown from a fetch backend that returns no HTML; ConvertStep uses it as is.
+    prefetched_markdown: str | None = field(default=None, repr=False)
     persisted_path: Path | None = None
 
     # HTTP caching headers (for incremental updates)

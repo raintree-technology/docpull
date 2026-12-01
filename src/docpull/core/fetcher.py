@@ -410,7 +410,18 @@ class Fetcher:
         ]
 
         render_mode = self.config.render.mode
-        if render_mode == "agent-browser":
+        if self.config.fetch_backend:
+            from ..fetch_backends import check_backend_ready
+            from ..pipeline.steps.backend_fetch import BackendFetchStep
+
+            check_backend_ready(self.config.fetch_backend, self.config.budget.maximum_paid_cost_usd)
+            steps.append(
+                BackendFetchStep(
+                    backend=self.config.fetch_backend,
+                    budget_usd=self.config.budget.maximum_paid_cost_usd,
+                )
+            )
+        elif render_mode == "agent-browser":
             steps.append(
                 RenderStep(
                     render_config=self.config.render,

@@ -119,6 +119,57 @@ tool is not picked up), and `budget.maximum_paid_cost_usd` in `docpull.yaml`
 must cover the per-query estimate. `docpull search --backend exa` takes
 `--max-cost-usd` the same way.
 
+## Fetch backends (bring your own key)
+
+The native fetcher is the default and the only path that runs without
+configuration. A source can opt in to a vendor fetcher instead:
+
+```yaml
+budget:
+  maximum_paid_cost_usd: 2.00
+sources:
+  - name: pricing
+    url: https://example.com/pricing
+    single: true
+    fetch_backend: firecrawl     # crawl4ai, firecrawl, jina, context-dev, parallel, tavily
+```
+
+| Backend | Key | Returns | Cost estimate per page |
+| --- | --- | --- | --- |
+| `crawl4ai` | your server in `DOCPULL_CRAWL4AI_URL` (optional `DOCPULL_CRAWL4AI_TOKEN`) | HTML | free (self-hosted) |
+| `firecrawl` | `DOCPULL_FIRECRAWL_API_KEY` | HTML | $0.002 |
+| `jina` | `DOCPULL_JINA_API_KEY` (optional) | HTML | free without a key, $0.002 with one |
+| `context-dev` | `DOCPULL_CONTEXT_DEV_API_KEY` | HTML | $0.002 |
+| `parallel` | `DOCPULL_PARALLEL_API_KEY` | Markdown | $0.002 |
+| `tavily` | `DOCPULL_TAVILY_API_KEY` | Markdown | $0.002 |
+
+DocPull validates each URL and checks robots.txt locally before calling the
+vendor, then runs the same metadata, AI opt-out, conversion and injection
+screening on the result. Markdown-only backends (Parallel, Tavily) skip page
+meta-robots checks because no HTML comes back. Spend is metered per page against
+`budget.maximum_paid_cost_usd`; once the next page would exceed it, the page
+fails with `budget_exhausted`. Vendor rate limits are recorded in the run's
+errors with `status_code` and `retry_after_seconds`.
+
+Vendor fetchers work page by page, so use them with `single: true`, discovered
+URLs, or search sources rather than link crawls.
+
+## Monitor webhooks
+
+DocPull does not watch the web. Monitors you already run can call it when a
+page changes:
+
+```bash
+export DOCPULL_HOOK_TOKEN=$(openssl rand -hex 24)
+docpull monitor hooks --project . --port 8787
+# point the vendor webhook at https://<your-proxy>/hooks/$DOCPULL_HOOK_TOKEN
+```
+
+The receiver finds the project sources that own the URLs in the payload,
+refetches only those (`docpull update <names>`), and runs citation impact for
+`ci.citations`. Each request is logged to `.docpull/hooks.jsonl`. It binds to
+127.0.0.1; expose it through your own HTTPS proxy or tunnel.
+
 ## Alias Catalog
 
 The bundled catalog includes high-value public docs sources such as `stripe`,

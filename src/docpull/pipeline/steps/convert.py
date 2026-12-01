@@ -293,8 +293,11 @@ class ConvertStep:
                     )
                 return ctx
 
-            remote_markdown = await self._try_remote_document(ctx)
-            if remote_markdown is not None:
+            remote_markdown = ctx.prefetched_markdown or await self._try_remote_document(ctx)
+            if ctx.prefetched_markdown:
+                markdown = ctx.prefetched_markdown
+                ctx.extraction_info["method"] = "fetch_backend"
+            elif remote_markdown is not None:
                 markdown = remote_markdown
                 ctx.extraction_info["method"] = "remote_document"
             elif self._clean_inline_xbrl:

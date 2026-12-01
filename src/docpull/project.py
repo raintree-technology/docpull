@@ -249,6 +249,8 @@ class ProjectSource(BaseModel):
     first_party: bool | None = None
     # Lock a search result set instead of a crawl. See ``ProjectSearchSpec``.
     search: ProjectSearchSpec | None = None
+    # Bring-your-own-key fetch backend for this source; see ``fetch_backends``.
+    fetch_backend: Literal["crawl4ai", "firecrawl", "jina", "context-dev", "parallel", "tavily"] | None = None
 
     model_config = {"extra": "forbid"}
 
@@ -341,6 +343,8 @@ class ProjectSource(BaseModel):
                 raise ValueError("crawl source url must be an absolute https URL")
             if self.single and self.discover:
                 raise ValueError("single-URL sources cannot use discovery")
+            if self.fetch_backend is not None and self.render is not None and self.render != "off":
+                raise ValueError("fetch_backend and render cannot be combined")
             if self.search is not None and self.single:
                 raise ValueError("search sources fetch their result set; single does not apply")
             return self
@@ -2036,6 +2040,7 @@ def _sync_project_locked(
         pending_config = config
         selected = _selected_sources(config, selection)
     _validate_auth_ready(selected)
+    _validate_fetch_backends_ready(config, selected)
     paths = ensure_project_dirs(project_root)
     ensure_project_index(project_root, config)
     _cleanup_stale_fetch_dirs(paths)
@@ -2763,6 +2768,12 @@ async def _sync_source(
                             "url": url,
                             "error": ctx.error,
                             "type": "fetch_failed",
+                            **({"status_code": ctx.status_code} if ctx.status_code else {}),
+                            **(
+                                {"retry_after_seconds": ctx.retry_after_seconds}
+                                if ctx.retry_after_seconds is not None
+                                else {}
+                            ),
                         }
                     )
                 elif ctx.should_skip:
@@ -2786,6 +2797,16 @@ async def _sync_source(
                             "url": str(getattr(event, "url", "") or ""),
                             "error": str(getattr(event, "error", "") or "fetch failed"),
                             "type": "fetch_failed",
+                            **(
+                                {"status_code": event.status_code}
+                                if getattr(event, "status_code", None)
+                                else {}
+                            ),
+                            **(
+                                {"retry_after_seconds": event.retry_after_seconds}
+                                if getattr(event, "retry_after_seconds", None) is not None
+                                else {}
+                            ),
                         }
                     )
                 elif event_type == EventType.FETCH_SKIPPED:
@@ -3062,6 +3083,18 @@ def _unique_urls(values: list[str]) -> list[str]:
     return output
 
 
+def _validate_fetch_backends_ready(config: ProjectConfig, sources: list[ProjectSource]) -> None:
+    from .fetch_backends import FetchBackendError, check_backend_ready
+
+    for source in sources:
+        if source.fetch_backend is None:
+            continue
+        try:
+            check_backend_ready(source.fetch_backend, config.budget.maximum_paid_cost_usd)
+        except FetchBackendError as err:
+            raise ProjectError(f"Source {source.name}: {err}") from err
+
+
 def _fetch_config(
     project_root: Path,
     config: ProjectConfig,
@@ -3099,6 +3132,7 @@ def _fetch_config(
             remote_document_backend=source.effective_remote_document_backend(config.crawl),
         ),
         budget=BudgetConfig(maximum_paid_cost_usd=config.budget.maximum_paid_cost_usd),
+        fetch_backend=source.fetch_backend,
         auth=_resolve_source_auth(source),
         render=(
             RenderConfig(mode="fallback", backend="agent-browser")
@@ -3424,7 +3458,7 @@ def save_project_config(root: Path, config: ProjectConfig) -> None:
         for field in _SOURCE_FETCH_OPTION_FIELDS:
             if source.get(field) is None or _fetch_option_default(field, source.get(field)):
                 source.pop(field, None)
-        for field in ("stale_after", "max_content_age", "first_party", "search"):
+        for field in ("stale_after", "max_content_age", "first_party", "search", "fetch_backend"):
             if source.get(field) is None:
                 source.pop(field, None)
     text = yaml.safe_dump(data, sort_keys=False)

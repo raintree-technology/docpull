@@ -29,6 +29,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Paid search backends with your own key: Brave, Exa, Parallel, Tavily. Never on
   by default; each needs a `DOCPULL_*_API_KEY` and a budget.
 - `docpull update --discover` reruns discovery before refetching.
+- Fetch backends with your own key, per source (`fetch_backend`): Crawl4AI,
+  Firecrawl, Jina, Context.dev, Parallel Extract, Tavily Extract. Robots is
+  checked locally first; spend is metered per page against the budget.
+- `docpull monitor hooks` receives vendor monitor webhooks and refetches only
+  the sources they name, then runs citation impact.
+- Fetch errors record `status_code` and `retry_after_seconds`.
 - Record metadata: `metadata.record` with `kind`, `publisher`, `author` and
   `first_party`, each with the rule that set it. `first_party` per source.
 
