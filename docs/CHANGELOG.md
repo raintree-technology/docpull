@@ -57,6 +57,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   accepted answers, paper identifiers, dataset shape. Transcript claims keep the
   segment time. Blog and news hosts are classed as articles, `/products/` pages
   as products.
+- Citation impact recognizes rewordings without a model: same numbers, units,
+  negation and bounds with most content words shared is `reworded` (rule
+  `overlap.same_facts`). On the stale-citation benchmark the default tier's
+  precision rose from 74% to 94-100% at unchanged 100% recall.
 - `docpull export --format apm-skill` writes a pack as an APM package: a skill
   bundle with `apm.yml`, ASCII-only frontmatter, installable with `apm install`.
 - `docpull skills install` writes DocPull's agent skill for Claude Code

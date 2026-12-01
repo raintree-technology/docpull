@@ -91,7 +91,11 @@ $0.40" are not current prices.
 passage states still holds with the same value, a rewording is `reworded`
 (rule `claims.unchanged`) instead of `stale`. If one of them now has a
 different value, the citation is `contradicted` (rule `claims.value_changed`).
-Passages with no claims keep the lexical verdict. `--no-values` turns this off.
+Passages with no claims but at least one number are `reworded` (rule
+`overlap.same_facts`) when the closest new passage states the same numbers and
+units, negates the same way, bounds them the same way ("up to" versus "at
+least"), and shares most content words. Other passages keep the lexical
+verdict. `--no-values` turns both checks off. No model is needed for either.
 
 ## Reliance
 

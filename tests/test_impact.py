@@ -327,7 +327,8 @@ def test_candidate_prefers_the_same_heading_section(headed) -> None:
 
     limit, _auth = _items(citation_impact([saved], root=root))
     assert limit["candidate"]["text"] == "Each key may send 100 requests per minute."
-    assert limit["status"] == "stale"
+    # Same number, unit and bound in other words: reworded without a model.
+    assert (limit["status"], limit["rule"]) == ("reworded", "overlap.same_facts")
 
 
 def test_extract_values_ignores_versions_and_dates() -> None:
@@ -567,3 +568,20 @@ def test_ci_comment_out_leads_with_changed_citations(project, monkeypatch: pytes
     assert "1 cited claim changed upstream" in text
     assert "https://b.example.com/docs" in text
     assert "| stale |" in text or "| broken |" in text
+
+
+@pytest.mark.parametrize(
+    ("passage", "candidate", "same"),
+    [
+        ("Files can be at most 50 MB each.", "The maximum size of each file is 50 MB.", True),
+        ("Files can be at most 50 MB each.", "Files must be at least 50 MB each.", False),
+        ("Failed requests are retried 3 times.", "Failed requests are not retried 3 times.", False),
+        ("Files can be at most 50 MB each.", "Files can be at most 50 GB each.", False),
+        ("Use the sandbox for testing.", "Use the sandbox for testing only.", False),
+        ("Logs are kept for 30 days.", "Billing runs every 30 days for each account.", False),
+    ],
+)
+def test_same_facts_guards(passage: str, candidate: str, same: bool) -> None:
+    from docpull.impact import extract_values, same_facts
+
+    assert (bool(extract_values(passage)) and same_facts(passage, candidate)) is same

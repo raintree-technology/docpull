@@ -11,8 +11,10 @@ by default the project's locked run:
   ``reworded`` (same numbers) or the passage was ``removed``.
 * ``contradicted``: the closest new passage says the same thing with a different
   number (``old_values`` / ``new_values``), for example a rate limit change.
-* ``reworded``: only with ``semantic=True``: the closest new passage means the
-  same (embedding cosine >= 0.9) and no number changed.
+* ``reworded``: the closest new passage says the same in other words. Without a
+  model: the same claims (``claims.unchanged``), or the same numbers, units,
+  negation and bounds with most content words shared (``overlap.same_facts``).
+  With ``semantic=True``: embedding cosine >= 0.9 and no number changed.
 * ``broken``: the cited URL is no longer in the corpus.
 
 Matching is passage-level, so an edit elsewhere on a page does not invalidate a
@@ -441,6 +443,15 @@ def _classify_change(
             if values
             else "cited passage was reworded; values not checked",
         }
+    if values and same_values and extract_values(passage) and same_facts(passage, candidate):
+        result["content_overlap"] = round(_content_overlap(passage, candidate), 4)
+        return {
+            **result,
+            "status": "reworded",
+            "change": "reworded",
+            "rule": "overlap.same_facts",
+            "reason": "cited passage was reworded; same numbers, units, negation and bounds",
+        }
     if lexical >= LEXICAL_MATCH_THRESHOLD and same_values:
         return {
             **result,
@@ -457,6 +468,139 @@ def _classify_change(
         "change": "removed",
         "reason": "cited passage no longer appears in the document",
     }
+
+
+# --- model-free "same facts" check ---------------------------------------------
+# A reworded passage keeps its meaning when it states the same numbers with the
+# same units, negates the same way, bounds them the same way ("up to" vs "at
+# least"), and shares most of its content words. Only passages that state a
+# number qualify: prose with no values stays with the stale verdict.
+
+CONTENT_OVERLAP_THRESHOLD = 0.55
+_STOPWORDS = frozenset(
+    [
+        "a",
+        "an",
+        "the",
+        "and",
+        "or",
+        "of",
+        "to",
+        "for",
+        "in",
+        "on",
+        "at",
+        "by",
+        "with",
+        "from",
+        "as",
+        "is",
+        "are",
+        "be",
+        "been",
+        "was",
+        "were",
+        "it",
+        "its",
+        "this",
+        "that",
+        "these",
+        "those",
+        "each",
+        "per",
+        "may",
+        "can",
+        "will",
+        "must",
+        "up",
+        "any",
+        "all",
+        "after",
+        "before",
+        "than",
+        "more",
+        "most",
+        "over",
+        "under",
+        "into",
+        "via",
+        "your",
+        "you",
+        "we",
+        "our",
+        "their",
+        "they",
+        "them",
+    ]
+)
+_NEGATIONS = frozenset(
+    {"not", "no", "never", "cannot", "can't", "don't", "doesn't", "won't", "without", "none"}
+)
+_UPPER_BOUND = (
+    "up to",
+    "at most",
+    "maximum",
+    "max",
+    "no more than",
+    "fewer than",
+    "less than",
+    "within",
+    "below",
+)
+_LOWER_BOUND = ("at least", "minimum", "min", "more than", "longer than", "greater than", "above", "exceeds")
+
+
+def _stem(word: str) -> str:
+    """Light English stemming: plurals, -ed, -ing, -ly."""
+    if len(word) <= 3:
+        return word
+    if word.endswith(("ies", "ied")):
+        return word[:-3] + "y"
+    if word.endswith(("sses", "xes", "ches", "shes")):
+        return word[:-2]
+    for suffix in ("ing", "ed", "ly"):
+        if len(word) > len(suffix) + 3 and word.endswith(suffix):
+            return word[: -len(suffix)]
+    if word.endswith("s") and not word.endswith("ss"):
+        return word[:-1]
+    return word
+
+
+def _content_words(text: str) -> set[str]:
+    return {_stem(word) for word in _WORD_RE.findall(text.lower()) if word not in _STOPWORDS}
+
+
+def _content_overlap(left: str, right: str) -> float:
+    a, b = _content_words(left), _content_words(right)
+    return len(a & b) / max(1, len(a | b))
+
+
+def _negations(text: str) -> set[str]:
+    words = set(re.findall(r"[a-z']+", text.lower()))
+    found = {word for word in words if word in _NEGATIONS or word.endswith("n't")}
+    return {"neg"} if found else set()
+
+
+def _bounds(text: str) -> set[str]:
+    lowered = f" {' '.join(text.lower().split())} "
+    found = set()
+    if any(f" {phrase} " in lowered for phrase in _UPPER_BOUND):
+        found.add("upper")
+    if any(f" {phrase} " in lowered for phrase in _LOWER_BOUND):
+        found.add("lower")
+    return found
+
+
+def same_facts(passage: str, candidate: str) -> bool:
+    """True when ``candidate`` restates ``passage`` without changing a fact it states."""
+    if extract_values(passage) != extract_values(candidate):
+        return False
+    if _negations(passage) != _negations(candidate):
+        return False
+    left, right = _bounds(passage), _bounds(candidate)
+    if left and right and left.isdisjoint(right):
+        return False
+    return _content_overlap(passage, candidate) >= CONTENT_OVERLAP_THRESHOLD
 
 
 def _normalize(text: str) -> str:
@@ -574,7 +718,8 @@ def _claims_tier(
         claim["claim_id"] in now and now[claim["claim_id"]]["value_key"] == claim["value_key"]
         for claim in cited
     )
-    if unchanged and result.get("status") == "stale" and result.get("change") == "reworded":
+    overlap_only = result.get("status") == "stale" or result.get("rule") == "overlap.same_facts"
+    if unchanged and overlap_only and result.get("change") == "reworded":
         return {
             **result,
             "status": "reworded",

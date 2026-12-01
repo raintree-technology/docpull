@@ -8,7 +8,8 @@ longer true, and how many of them each approach catches:
 - ``no_lock``: the agent keeps serving its saved answers. Nothing is checked.
 - ``page_hash``: refetch each cited page and flag the citation when the page's
   hash changed or the page is gone (a typical cache-invalidation check).
-- ``docpull_impact``: ``docpull impact`` against the new corpus (lexical tier).
+- ``docpull_impact``: ``docpull impact`` against the new corpus (default tier:
+  word overlap, numbers, claims and the same-facts check; no model).
 - ``docpull_impact_semantic``: the same with ``semantic=True`` (needs
   ``docpull[vectors]``; skipped when unavailable, never scored as a loss).
 
@@ -327,6 +328,8 @@ def run_stale_citation_benchmark(
             "Citations are saved query passages; the benchmark does not run an LLM agent.",
             "Reworded passages count as unchanged truth, so flagging them is a false alarm.",
             "Changed values keep their wording, so recall on messier real edits is not measured here.",
+            "The model-free same-facts threshold was chosen while looking at this corpus; "
+            "its precision here is optimistic.",
         ],
     }
 

@@ -17,7 +17,7 @@
           },
           "reworded_same_values": {
             "citations": 6,
-            "flagged": 6
+            "flagged": 0
           },
           "unchanged_on_edited_page": {
             "citations": 6,
@@ -32,11 +32,11 @@
             "flagged": 6
           }
         },
-        "false_alarm_rate": 0.1818,
+        "false_alarm_rate": 0.0,
         "false_negative": 0,
-        "false_positive": 6,
-        "flagged": 23,
-        "precision": 0.7391,
+        "false_positive": 0,
+        "flagged": 17,
+        "precision": 1.0,
         "recall": 1.0,
         "stale_served_rate": 0.0,
         "true_positive": 17
@@ -57,7 +57,7 @@
           },
           "reworded_same_values": {
             "citations": 6,
-            "flagged": 1
+            "flagged": 0
           },
           "unchanged_on_edited_page": {
             "citations": 6,
@@ -72,11 +72,11 @@
             "flagged": 6
           }
         },
-        "false_alarm_rate": 0.0303,
+        "false_alarm_rate": 0.0,
         "false_negative": 0,
-        "false_positive": 1,
-        "flagged": 18,
-        "precision": 0.9444,
+        "false_positive": 0,
+        "flagged": 17,
+        "precision": 1.0,
         "recall": 1.0,
         "stale_served_rate": 0.0,
         "true_positive": 17
@@ -166,12 +166,13 @@
     "benchmark_version": "1.0.0",
     "citations": 50,
     "corpus_sha256": "1999865e0abe88a6f2808749906ddca28eb8fc2648c67924dd3f0dd8ad7b58d5",
-    "docpull_version": "6.10.0",
+    "docpull_version": "6.11.0",
     "limitations": [
-      "Synthetic, controlled corpus of numeric limit statements; real documentation changes are messier.",
+      "Synthetic, controlled corpus of numeric limit statements; real doc changes are messier.",
       "Citations are saved query passages; the benchmark does not run an LLM agent.",
       "Reworded passages count as unchanged truth, so flagging them is a false alarm.",
-      "Changed values keep their wording, so recall on messier real edits is not measured here."
+      "Changed values keep their wording, so recall on messier real edits is not measured here.",
+      "The model-free same-facts threshold was chosen while looking at this corpus; its precision here is optimistic."
     ],
     "mutations": {
       "moved_within_page": 6,
@@ -203,7 +204,7 @@
           },
           "reworded_same_values": {
             "citations": 6,
-            "flagged": 6
+            "flagged": 1
           },
           "unchanged_on_edited_page": {
             "citations": 6,
@@ -218,11 +219,11 @@
             "flagged": 6
           }
         },
-        "false_alarm_rate": 0.1818,
+        "false_alarm_rate": 0.0303,
         "false_negative": 0,
-        "false_positive": 6,
-        "flagged": 23,
-        "precision": 0.7391,
+        "false_positive": 1,
+        "flagged": 18,
+        "precision": 0.9444,
         "recall": 1.0,
         "stale_served_rate": 0.0,
         "true_positive": 17
@@ -352,12 +353,13 @@
     "benchmark_version": "1.0.0",
     "citations": 50,
     "corpus_sha256": "a8c545361edc394937a5f9fc42a6b7e8b9bef040f498d44e5ed7408b7a029f5d",
-    "docpull_version": "6.10.0",
+    "docpull_version": "6.11.0",
     "limitations": [
-      "Synthetic, controlled corpus of numeric limit statements; real documentation changes are messier.",
+      "Synthetic, controlled corpus of numeric limit statements; real doc changes are messier.",
       "Citations are saved query passages; the benchmark does not run an LLM agent.",
       "Reworded passages count as unchanged truth, so flagging them is a false alarm.",
-      "Changed values keep their wording, so recall on messier real edits is not measured here."
+      "Changed values keep their wording, so recall on messier real edits is not measured here.",
+      "The model-free same-facts threshold was chosen while looking at this corpus; its precision here is optimistic."
     ],
     "mutations": {
       "moved_within_page": 6,
@@ -374,46 +376,6 @@
   {
     "arms": {
       "docpull_impact": {
-        "by_mutation": {
-          "moved_within_page": {
-            "citations": 6,
-            "flagged": 0
-          },
-          "page_removed": {
-            "citations": 5,
-            "flagged": 5
-          },
-          "removed": {
-            "citations": 6,
-            "flagged": 6
-          },
-          "reworded_same_values": {
-            "citations": 6,
-            "flagged": 6
-          },
-          "unchanged_on_edited_page": {
-            "citations": 6,
-            "flagged": 0
-          },
-          "unchanged_page": {
-            "citations": 15,
-            "flagged": 0
-          },
-          "value_changed": {
-            "citations": 6,
-            "flagged": 6
-          }
-        },
-        "false_alarm_rate": 0.1818,
-        "false_negative": 0,
-        "false_positive": 6,
-        "flagged": 23,
-        "precision": 0.7391,
-        "recall": 1.0,
-        "stale_served_rate": 0.0,
-        "true_positive": 17
-      },
-      "docpull_impact_semantic": {
         "by_mutation": {
           "moved_within_page": {
             "citations": 6,
@@ -449,6 +411,46 @@
         "false_positive": 1,
         "flagged": 18,
         "precision": 0.9444,
+        "recall": 1.0,
+        "stale_served_rate": 0.0,
+        "true_positive": 17
+      },
+      "docpull_impact_semantic": {
+        "by_mutation": {
+          "moved_within_page": {
+            "citations": 6,
+            "flagged": 0
+          },
+          "page_removed": {
+            "citations": 5,
+            "flagged": 5
+          },
+          "removed": {
+            "citations": 6,
+            "flagged": 6
+          },
+          "reworded_same_values": {
+            "citations": 6,
+            "flagged": 0
+          },
+          "unchanged_on_edited_page": {
+            "citations": 6,
+            "flagged": 0
+          },
+          "unchanged_page": {
+            "citations": 15,
+            "flagged": 0
+          },
+          "value_changed": {
+            "citations": 6,
+            "flagged": 6
+          }
+        },
+        "false_alarm_rate": 0.0,
+        "false_negative": 0,
+        "false_positive": 0,
+        "flagged": 17,
+        "precision": 1.0,
         "recall": 1.0,
         "stale_served_rate": 0.0,
         "true_positive": 17
@@ -538,12 +540,13 @@
     "benchmark_version": "1.0.0",
     "citations": 50,
     "corpus_sha256": "ab9e324d7359c4a7843697f20b185273338ce2ede39e09dcdd16afe4362f8d07",
-    "docpull_version": "6.10.0",
+    "docpull_version": "6.11.0",
     "limitations": [
-      "Synthetic, controlled corpus of numeric limit statements; real documentation changes are messier.",
+      "Synthetic, controlled corpus of numeric limit statements; real doc changes are messier.",
       "Citations are saved query passages; the benchmark does not run an LLM agent.",
       "Reworded passages count as unchanged truth, so flagging them is a false alarm.",
-      "Changed values keep their wording, so recall on messier real edits is not measured here."
+      "Changed values keep their wording, so recall on messier real edits is not measured here.",
+      "The model-free same-facts threshold was chosen while looking at this corpus; its precision here is optimistic."
     ],
     "mutations": {
       "moved_within_page": 6,
