@@ -57,6 +57,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   accepted answers, paper identifiers, dataset shape. Transcript claims keep the
   segment time. Blog and news hosts are classed as articles, `/products/` pages
   as products.
+- Opt-in social sources (`type: social`): Hacker News, Bluesky and Mastodon
+  through their public APIs; Reddit and X with your own token. A post and its
+  direct replies become records; nothing social is fetched unless named.
 - Citation impact recognizes rewordings without a model: same numbers, units,
   negation and bounds with most content words shared is `reworded` (rule
   `overlap.same_facts`). On the stale-citation benchmark the default tier's

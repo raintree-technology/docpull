@@ -23,7 +23,9 @@ from .claims import registrable_domain
 RECORD_META_VERSION = 2
 
 # Source types whose pages are about something else, written by someone else.
-THIRD_PARTY_SOURCE_TYPES = frozenset({"feed", "wiki", "paper", "dataset", "transcript", "relationship"})
+THIRD_PARTY_SOURCE_TYPES = frozenset(
+    {"feed", "wiki", "paper", "dataset", "transcript", "relationship", "social"}
+)
 # Hosts that publish other people's content: never first-party by inference.
 THIRD_PARTY_HOSTS = frozenset(
     {
@@ -53,6 +55,7 @@ _KIND_BY_SOURCE_TYPE = {
     "dataset": "dataset",
     "transcript": "transcript",
     "transcript_segment": "transcript",
+    "social": "forum",
     "wiki": "article",
     "product": "product",
     "policy": "policy",

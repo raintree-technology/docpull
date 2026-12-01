@@ -170,6 +170,29 @@ refetches only those (`docpull update <names>`), and runs citation impact for
 `ci.citations`. Each request is logged to `.docpull/hooks.jsonl`. It binds to
 127.0.0.1; expose it through your own HTTPS proxy or tunnel.
 
+## Social sources (opt-in)
+
+A post and its direct replies, through each network's own API. Nothing social
+is fetched unless a source names it with a prefix (a pasted post URL stays a
+plain page unless you pass `--type social`):
+
+```bash
+docpull add hn:8863                                   # Hacker News, official API
+docpull add bsky:bsky.app/post/3l6oveex3ii2l          # Bluesky, public AppView
+docpull add mastodon:mastodon.social/@Gargron/1       # any Mastodon instance
+docpull add reddit:r/python/comments/abc123           # needs DOCPULL_REDDIT_TOKEN
+docpull add x:1234567890                              # needs DOCPULL_X_BEARER_TOKEN
+```
+
+Each post and reply becomes a record with its author and publish time; social
+records are never first-party. Reddit and X need your own API token; responses
+fetched with a token are not written to the shared HTTP cache. robots.txt is
+checked on every API host. Up to 30 direct replies are kept per thread.
+
+For pages behind your own login, `auth` on a source sends a credential from an
+environment variable (`bearer_env`, `basic_env`, `cookie_env` or `header_env`);
+the value is never written to runs, locks or packs.
+
 ## Alias Catalog
 
 The bundled catalog includes high-value public docs sources such as `stripe`,

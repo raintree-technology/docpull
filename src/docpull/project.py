@@ -122,6 +122,7 @@ SourceType = Literal[
     "visual",
     "policy",
     "relationship",
+    "social",
 ]
 OutputFormat = Literal["markdown", "ndjson", "sqlite", "context-pack"]
 SemanticMode = Literal["auto", "off", "on", "local"]
@@ -148,6 +149,7 @@ TYPED_PROJECT_SOURCE_TYPES: tuple[str, ...] = (
     "visual",
     "policy",
     "relationship",
+    "social",
 )
 SOURCE_TYPES: tuple[str, ...] = (*CRAWL_SOURCE_TYPES, *TYPED_PROJECT_SOURCE_TYPES)
 CONTEXT_TARGETS: tuple[str, ...] = ("cursor", "claude", "codex", "openai", "llamaindex", "langchain")
@@ -645,7 +647,13 @@ def run_add_cli(argv: list[str] | None = None) -> int:
     parser.add_argument("--include-domain", action="append", default=[], dest="include_domains")
     parser.add_argument("--exclude-domain", action="append", default=[], dest="exclude_domains")
     parser.add_argument("--name", help="Source name")
-    parser.add_argument("--type", choices=SOURCE_TYPES, default="auto")
+    parser.add_argument(
+        "--type",
+        choices=SOURCE_TYPES,
+        default="auto",
+        help="Source type; social takes hn:ID, bsky:HANDLE/post/RKEY, mastodon:HOST/@USER/ID, "
+        "reddit:r/SUB/comments/ID or x:ID (Reddit and X need your own token)",
+    )
     parser.add_argument("--discover", action="store_true", help="Discover and store source URLs now")
     parser.add_argument(
         "--auth",
@@ -2929,6 +2937,16 @@ def _sync_typed_project_source(
             max_items=max_items,
             chunk_tokens=DEFAULT_CHUNK_TOKENS,
         )
+    elif source.type == "social":
+        from .context_packs.social import build_social_pack
+
+        build_social_pack(
+            [source_spec],
+            output_dir=output_dir,
+            max_items=max_items,
+            chunk_tokens=DEFAULT_CHUNK_TOKENS,
+            cache_dir=cache_dir,
+        )
     elif source.type == "wiki":
         from .context_packs.wiki import build_wiki_pack
 
@@ -4178,6 +4196,9 @@ def _resolve_source_input(value: str, *, source_type: str = "auto") -> dict[str,
     }
 
 
+SOCIAL_SPEC_PREFIXES = ("hn:", "bsky:", "mastodon:", "reddit:", "x:")
+
+
 def _infer_typed_source_type(value: str) -> str | None:
     text = value.strip()
     lowered = text.lower()
@@ -4190,6 +4211,8 @@ def _infer_typed_source_type(value: str) -> str | None:
         return "paper"
     if lowered.startswith(("rfc:", "ietf:", "w3c:", "whatwg:")):
         return "standards"
+    if lowered.startswith(SOCIAL_SPEC_PREFIXES):
+        return "social"  # explicit prefix only: a pasted post URL stays a plain page unless --type social
     if parsed.scheme and parsed.netloc:
         if _is_github_repo_url(parsed):
             return "repo"
@@ -4229,6 +4252,15 @@ def _typed_project_source_spec_allowed(source_type: str, value: str) -> bool:
         return _is_wiki_page_url(parsed) or lowered.startswith(("wiki:", "wikipedia:"))
     if source_type in {"brand", "product", "styleguide", "visual", "policy", "relationship"}:
         return is_https or bool(re.fullmatch(r"[A-Za-z0-9.-]+\.[A-Za-z]{2,}", text))
+    if source_type == "social":
+        from .context_packs.common import ContextPackError
+        from .context_packs.social import parse_social_spec
+
+        try:
+            parse_social_spec(text)
+        except ContextPackError:
+            return False
+        return True
     return False
 
 
