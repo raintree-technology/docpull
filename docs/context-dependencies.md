@@ -175,6 +175,23 @@ that accepts `{"text": ...}`) to get a message when a change leaves saved
 citations stale, contradicted or broken, or when the refetch fails. Changes that
 keep every citation valid send nothing.
 
+## Sharing locks across repos
+
+A hub is a directory every project can write to, such as a shared git repository.
+Each project publishes a summary of its lock; the report compares them:
+
+```bash
+docpull hub publish ../context-hub            # writes projects/<project>.json
+docpull hub report ../context-hub             # drift, disputed claims, reliance
+docpull hub report ../context-hub --fail-on-drift   # exit 1 for CI
+```
+
+A summary holds page URLs with their content hashes, claim digests
+(`claim_id` to `value_key`) and the reliance index. No page text or claim values
+go into the hub. The report lists pages that projects lock at different
+versions, claims whose values differ, and which saved outputs in which project
+cite each page.
+
 ## Social sources (opt-in)
 
 A post and its direct replies, through each network's own API. Nothing social

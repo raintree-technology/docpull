@@ -1716,6 +1716,10 @@ def main(argv: list[str] | None = None) -> int:
         from .gc import run_hold_cli
 
         return run_hold_cli(raw_argv[1:])
+    if raw_argv and raw_argv[0] == "hub":
+        from .hub import run_hub_cli
+
+        return run_hub_cli(raw_argv[1:])
     if raw_argv and raw_argv[0] == "inventory":
         from .inventory import run_inventory_cli
 

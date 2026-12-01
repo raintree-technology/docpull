@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `docpull hub publish|report`: share lock summaries across repos and agents
+  through a directory; report page drift, disputed claims and reliance.
 - `docpull monitor hooks` posts to `DOCPULL_ALERT_WEBHOOK` (Slack or any JSON
   webhook) when a vendor change breaks saved citations.
 - `docpull-bench stale-citations-wayback` checks citations against real Internet
