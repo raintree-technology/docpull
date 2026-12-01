@@ -113,3 +113,54 @@ async def test_http_402_is_skipped_never_paid(pay_server: str, tmp_path: Path) -
     assert [event.skip_reason for event in skipped] == [SkipReason.PAYMENT_REQUIRED]
     assert "USD 0.01" in (skipped[0].message or "")
     assert fetcher.stats.pages_fetched == 0
+
+
+HN_ROBOTS = "User-agent: *\nAllow: /*.json$\nAllow: /*.json?*$\nDisallow: /\n"
+
+
+@pytest.mark.parametrize(
+    ("robots", "url", "allowed"),
+    [
+        (HN_ROBOTS, "https://h.example/v0/item/1.json", True),
+        (HN_ROBOTS, "https://h.example/v0/item/1.json?print=pretty", True),
+        (HN_ROBOTS, "https://h.example/v0/item/1", False),
+        ("User-agent: *\nDisallow: /*.pdf$\n", "https://h.example/a/b.pdf", False),
+        ("User-agent: *\nDisallow: /*.pdf$\n", "https://h.example/a/b.pdf.html", True),
+        ("User-agent: *\nDisallow: /p\nAllow: /p\n", "https://h.example/page", True),  # tie: Allow wins
+        (
+            "User-agent: *\nAllow: /folder\nDisallow: /folder/private\n",
+            "https://h.example/folder/private/x",
+            False,
+        ),
+        (
+            "User-agent: *\nDisallow: /\n\nUser-agent: docpull\nAllow: /docs/\nDisallow: /\n",
+            "https://h.example/docs/a",
+            True,
+        ),
+        (
+            "User-agent: *\nDisallow: /\n\nUser-agent: docpull\nAllow: /docs/\nDisallow: /\n",
+            "https://h.example/blog",
+            False,
+        ),
+        ("User-agent: other\nDisallow: /\n", "https://h.example/x", True),
+        ("User-agent: *\nDisallow:\n", "https://h.example/x", True),
+        ("User-agent: *\nDisallow: /\n", "https://h.example/robots.txt", True),
+        ("User-agent: *\nDisallow: /caf%C3%A9\n", "https://h.example/café", False),
+    ],
+)
+def test_robots_rules_follow_rfc_9309(robots: str, url: str, allowed: bool) -> None:
+    from docpull.security.robots import RobotRules
+
+    assert (
+        RobotRules(robots).allowed("docpull/6.11 (+https://github.com/raintree-technology/docpull)", url)
+        is allowed
+    )
+
+
+def test_checker_uses_rfc_rules(monkeypatch: pytest.MonkeyPatch) -> None:
+    checker = RobotsChecker()
+    monkeypatch.setattr(
+        checker, "_fetch_url", lambda url: _RobotsResponse(status_code=200, headers={}, text=HN_ROBOTS)
+    )
+    assert checker.is_allowed("https://api.example/v0/item/8863.json") is True
+    assert checker.is_allowed("https://api.example/v0/item/8863") is False

@@ -75,6 +75,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- robots.txt rules are matched per RFC 9309. The standard library parser read
+  `*` and `$` literally, so `Allow: /*.json$` never matched and
+  `Disallow: /*.pdf$` blocked nothing.
 - `llms.txt` and `ai-catalog.json` size caps are enforced by the HTTP client from
   Content-Length and while streaming, so an oversized agent file is never read
   in full. `HttpClient.get` takes an optional `max_bytes`.

@@ -21,6 +21,8 @@ this string.
 ## robots.txt
 
 - Mandatory. There is no flag to disable robots.txt checking.
+- Rules are matched per RFC 9309: `*` and `$` wildcards, the longest matching
+  rule wins, and Allow wins a tie.
 - RFC 9309 semantics: a 4xx response means "no policy" (allow); a 5xx
   response or a fetch error blocks the host (fail closed).
 - robots.txt bodies are capped at 512 KB.

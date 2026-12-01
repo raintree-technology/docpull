@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import http.client
 import logging
+import re
 import socket
 import ssl
 from dataclasses import dataclass
-from urllib.parse import urljoin, urlparse
+from urllib.parse import unquote, urljoin, urlparse
 from urllib.robotparser import RobotFileParser
 
 from .url_validator import UrlValidator
@@ -38,11 +39,77 @@ class _RobotsResponse:
     text: str
 
 
+class RobotRules:
+    """Allow/Disallow matching per RFC 9309.
+
+    Supports ``*`` and ``$`` in paths, merges every group naming the same agent,
+    picks the longest matching rule, and lets Allow win a tie. The standard
+    library's ``RobotFileParser`` matches paths as literal prefixes, so a rule
+    like ``Allow: /*.json$`` never matches and ``Disallow: /*.pdf$`` blocks
+    nothing; this class is used for allow decisions instead.
+    """
+
+    def __init__(self, text: str) -> None:
+        self.groups: list[tuple[list[str], list[tuple[bool, str]]]] = []
+        agents: list[str] = []
+        rules: list[tuple[bool, str]] = []
+        in_rules = False
+        for raw in text.splitlines():
+            line = raw.split("#", 1)[0].strip()
+            key, sep, value = line.partition(":")
+            if not sep:
+                continue
+            key, value = key.strip().casefold(), value.strip()
+            if key == "user-agent":
+                if in_rules:
+                    self.groups.append((agents, rules))
+                    agents, rules, in_rules = [], [], False
+                agents.append(value.casefold())
+            elif key in {"allow", "disallow"} and agents:
+                in_rules = True
+                if value:  # an empty Disallow allows everything; an empty Allow is a no-op
+                    rules.append((key == "allow", value))
+        if agents:
+            self.groups.append((agents, rules))
+
+    def _rules_for(self, user_agent: str) -> list[tuple[bool, str]]:
+        product = user_agent.split("/", 1)[0].strip().casefold()
+        specific = [
+            rule
+            for agents, rules in self.groups
+            if any(agent != "*" and agent and agent in product for agent in agents)
+            for rule in rules
+        ]
+        if specific:
+            return specific
+        return [rule for agents, rules in self.groups if "*" in agents for rule in rules]
+
+    @staticmethod
+    def _matches(pattern: str, path: str) -> bool:
+        anchored = pattern.endswith("$")
+        body = re.escape(unquote(pattern[:-1] if anchored else pattern)).replace(r"\*", ".*")
+        return re.match(body + ("$" if anchored else ""), path) is not None
+
+    def allowed(self, user_agent: str, url: str) -> bool:
+        parsed = urlparse(url)
+        path = unquote(parsed.path or "/") + (f"?{unquote(parsed.query)}" if parsed.query else "")
+        if path == "/robots.txt":
+            return True
+        best: tuple[int, bool] | None = None
+        for allow, pattern in self._rules_for(user_agent):
+            if self._matches(pattern, path):
+                candidate = (len(pattern), allow)
+                if best is None or candidate > best:  # longer wins; on a tie Allow (True) wins
+                    best = candidate
+        return True if best is None else best[1]
+
+
 @dataclass(frozen=True)
 class _RobotsCacheEntry:
     parser: RobotFileParser | None
     status: str
     licenses: tuple[str, ...] = ()
+    rules: RobotRules | None = None
 
 
 def _license_directives(text: str) -> tuple[str, ...]:
@@ -194,6 +261,7 @@ class RobotsChecker:
                 return _RobotsCacheEntry(
                     parser=parser,
                     status="present",
+                    rules=RobotRules(response.text),
                     licenses=tuple(urljoin(current_url, item) for item in _license_directives(response.text)),
                 )
 
@@ -328,6 +396,8 @@ class RobotsChecker:
             return False
 
         try:
+            if entry.rules is not None:
+                return entry.rules.allowed(self.user_agent, url)
             return parser.can_fetch(self.user_agent, url)
         except Exception as e:
             self.logger.warning(f"Error checking robots.txt for {url}: {e}")
