@@ -167,3 +167,43 @@ async def test_cancelled_waiter_does_not_cancel_shared_get() -> None:
     response = await survivor
     assert response.content == b"content"
     assert len(session.calls) == 1
+
+
+class _BigContent:
+    def __init__(self) -> None:
+        self.chunks_read = 0
+
+    async def iter_chunked(self, _size: int) -> AsyncIterator[bytes]:
+        for _ in range(100):
+            self.chunks_read += 1
+            yield b"x" * 1024
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("content_length", [None, "102400"])
+async def test_per_request_max_bytes_stops_before_full_body(content_length: str | None) -> None:
+    body = _BigContent()
+
+    class _Big(_Response):
+        headers = {
+            "Content-Type": "text/plain",
+            **({"Content-Length": content_length} if content_length else {}),
+        }
+        content = body  # type: ignore[assignment]
+
+    class _Request:
+        async def __aenter__(self) -> _Response:
+            return _Big()
+
+        async def __aexit__(self, _exc_type: object, _exc: object, _tb: object) -> None:
+            return None
+
+    class _Session:
+        def get(self, url: str, **kwargs: object) -> _Request:
+            return _Request()
+
+    client = AsyncHttpClient(rate_limiter=_RateLimiter())  # type: ignore[arg-type]
+    client._session = _Session()  # type: ignore[assignment]
+    with pytest.raises(ValueError, match="too large|limit exceeded"):
+        await client.get("https://docs.example.com/llms.txt", max_bytes=4096)
+    assert body.chunks_read <= 5

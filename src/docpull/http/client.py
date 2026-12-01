@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 _NATIVE_PROXY_SCHEMES = frozenset({"http", "https"})
 _SOCKS_PROXY_SCHEMES = frozenset({"socks4", "socks4a", "socks5", "socks5h"})
-_RequestKey = tuple[str, float, tuple[tuple[str, str], ...]]
+_RequestKey = tuple[str, float, tuple[tuple[str, str], ...], int]
 
 
 @dataclass
@@ -429,6 +429,7 @@ class AsyncHttpClient:
         *,
         timeout: float | None = None,
         headers: dict[str, str] | None = None,
+        max_bytes: int | None = None,
     ) -> HttpResponse:
         """
         Perform an HTTP GET request with retry logic.
@@ -437,6 +438,9 @@ class AsyncHttpClient:
             url: The URL to fetch
             timeout: Request timeout in seconds (uses default if None)
             headers: Optional additional headers
+            max_bytes: Lower the size cap for this request; checked against
+                Content-Length and while streaming, so an oversized body is
+                never read in full
 
         Returns:
             HttpResponse with status, content, and headers
@@ -459,10 +463,13 @@ class AsyncHttpClient:
         # differs from an auth header produces a different merged request dict.
         headers_snapshot = dict(headers) if headers else None
         header_key = tuple(sorted((name, value) for name, value in (headers_snapshot or {}).items()))
-        request_key = (url, timeout_val, header_key)
+        size_cap = self._max_content_size if max_bytes is None else min(max_bytes, self._max_content_size)
+        request_key = (url, timeout_val, header_key, size_cap)
         inflight = self._inflight_gets.get(request_key)
         if inflight is None:
-            task = asyncio.create_task(self._get_uncached(url, timeout=timeout_val, headers=headers_snapshot))
+            task = asyncio.create_task(
+                self._get_uncached(url, timeout=timeout_val, headers=headers_snapshot, max_bytes=size_cap)
+            )
             inflight = _InflightGet(task=task)
             self._inflight_gets[request_key] = inflight
 
@@ -500,8 +507,10 @@ class AsyncHttpClient:
         *,
         timeout: float,
         headers: dict[str, str] | None,
+        max_bytes: int | None = None,
     ) -> HttpResponse:
         """Perform one physical GET, including retries and redirects."""
+        size_cap = self._max_content_size if max_bytes is None else max_bytes
         if self._session is None:
             raise RuntimeError("Client not initialized. Use 'async with' context manager.")
 
@@ -593,7 +602,7 @@ class AsyncHttpClient:
                                 parsed_content_length = int(content_length)
                             except ValueError as err:
                                 raise ValueError(f"Invalid Content-Length header: {content_length}") from err
-                            if parsed_content_length > self._max_content_size:
+                            if parsed_content_length > size_cap:
                                 raise ValueError(f"Content too large: {content_length} bytes")
 
                         content_parts: list[bytes] = []
@@ -612,10 +621,8 @@ class AsyncHttpClient:
                                 )
 
                             bytes_downloaded += len(chunk)
-                            if bytes_downloaded > self._max_content_size:
-                                raise ValueError(
-                                    f"Content size limit exceeded: >{self._max_content_size} bytes"
-                                )
+                            if bytes_downloaded > size_cap:
+                                raise ValueError(f"Content size limit exceeded: >{size_cap} bytes")
                             content_parts.append(chunk)
 
                         content = b"".join(content_parts)

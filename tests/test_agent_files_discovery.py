@@ -47,12 +47,20 @@ class FakeClient:
         self.requests: list[str] = []
 
     async def get(
-        self, url: str, *, timeout: float = 30.0, headers: dict[str, str] | None = None
+        self,
+        url: str,
+        *,
+        timeout: float = 30.0,
+        headers: dict[str, str] | None = None,
+        max_bytes: int | None = None,
     ) -> HttpResponse:
         self.requests.append(url)
+        self.max_bytes = max_bytes
         status, content_type, body = self.routes.get(url, (404, "text/html", b"not found"))
         if isinstance(status, Exception):
             raise status
+        if max_bytes is not None and len(body) > max_bytes:
+            raise ValueError(f"Content too large: {len(body)} bytes")
         return HttpResponse(status_code=status, content=body, content_type=content_type, headers={}, url=url)
 
     async def head(self, url: str, *, timeout: float = 10.0) -> HttpResponse:
@@ -175,6 +183,16 @@ async def test_robots_disallowed_agent_file_is_not_fetched() -> None:
     urls = await collect(agent_discoverer(client, robots=FakeRobots(("/llms.txt",))))
     assert urls == []
     assert f"{BASE}/llms.txt" not in client.requests
+
+
+@pytest.mark.asyncio
+async def test_oversized_llms_txt_is_refused_by_the_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    from docpull.discovery import agent_files
+
+    monkeypatch.setattr(agent_files, "MAX_LLMS_TXT_SIZE", 16)
+    client = FakeClient({f"{BASE}/llms.txt": (200, "text/plain", LLMS_TXT.encode())})
+    assert await collect(agent_discoverer(client)) == []
+    assert client.max_bytes is not None
 
 
 @pytest.mark.asyncio

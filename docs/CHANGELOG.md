@@ -59,6 +59,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `llms.txt` and `ai-catalog.json` size caps are enforced by the HTTP client from
+  Content-Length and while streaming, so an oversized agent file is never read
+  in full. `HttpClient.get` takes an optional `max_bytes`.
 - Discovery: sitemap URLs outside the start URL's path no longer count toward the
   crawl-fallback threshold, so a site sitemap that only lists version roots (as on
   docs.python.org) no longer stops the crawl of `/3/library/`.

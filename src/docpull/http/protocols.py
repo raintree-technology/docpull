@@ -42,6 +42,7 @@ class HttpClient(Protocol):
         *,
         timeout: float = 30.0,
         headers: dict[str, str] | None = None,
+        max_bytes: int | None = None,
     ) -> HttpResponse:
         """
         Perform an HTTP GET request.
@@ -50,6 +51,8 @@ class HttpClient(Protocol):
             url: The URL to fetch
             timeout: Request timeout in seconds
             headers: Optional additional headers
+            max_bytes: Optional per-request size cap; larger bodies raise
+                before they are read in full
 
         Returns:
             HttpResponse with status, content, and headers
