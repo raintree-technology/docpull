@@ -2232,7 +2232,6 @@ def diff_project(
     }
     if claims:
         from .claims import diff_claims, run_claims
-
         from .reliance import annotate_claim_diff, load_reliance
 
         payload["claims"] = annotate_claim_diff(
