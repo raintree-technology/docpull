@@ -123,7 +123,10 @@ See [Context CI](docs/context-ci.md#github-actions) for inputs and outputs.
 - **Catch stale citations.** `docpull impact` marks each saved citation valid, stale,
   contradicted, or broken; on a controlled
   [benchmark](bench/results/stale-citations/REPORT.md) it caught every changed
-  fact that a cache-only agent would have kept serving.
+  fact that a cache-only agent would have kept serving. On
+  [real page histories](bench/results/stale-citations-wayback/REPORT.md) from the
+  Internet Archive it flagged half as many passages as page hashing, at 94% recall
+  (labels from a model-reviewed sample).
 - **Keep web text from steering agents.** Query results withhold passages that
   match prompt-injection patterns and say how many were withheld.
 - **Keep evidence inspectable.** Markdown, NDJSON, SQLite, citations, and provenance

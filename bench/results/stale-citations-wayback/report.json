@@ -1,0 +1,57 @@
+{
+  "arms": {
+    "docpull_impact": {
+      "flag_rate": 0.4862,
+      "flagged": 106,
+      "labelled": 60,
+      "precision": 0.6836,
+      "recall": 0.9403
+    },
+    "docpull_impact_semantic": {
+      "flag_rate": 0.4817,
+      "flagged": 105,
+      "labelled": 60,
+      "precision": 0.6836,
+      "recall": 0.9403
+    },
+    "page_hash": {
+      "flag_rate": 1.0,
+      "flagged": 218,
+      "labelled": 60,
+      "precision": 0.3535,
+      "recall": 1.0
+    }
+  },
+  "benchmark": "docpull-stale-citations-wayback",
+  "benchmark_version": "1.0.0",
+  "citations": 218,
+  "default_tier_rules": {
+    "overlap.same_facts": 23,
+    "overlap.same_numbers": 1,
+    "values.changed_same_unit": 27
+  },
+  "default_tier_statuses": {
+    "contradicted": 27,
+    "reworded": 23,
+    "stale": 79,
+    "valid": 89
+  },
+  "docpull_version": "6.11.0",
+  "labelled": 60,
+  "labeller": "Claude (LLM), checked against the full newer snapshot; not human-reviewed",
+  "limitations": [
+    "Citations are every numeric paragraph of the older snapshot, not passages a live agent chose.",
+    "Labels are a stratified sample per default-tier verdict, weighted back to the full set; small strata make the estimates rough.",
+    "Archived pages can differ from what the live site served (missing scripts, A/B variants).",
+    "A page set this small says little about the web at large."
+  ],
+  "new_window": "202510",
+  "old_window": "202501",
+  "pages": {
+    "compared": 12,
+    "failed": 1,
+    "no_snapshots": 3,
+    "requested": 16,
+    "unchanged": 0
+  }
+}

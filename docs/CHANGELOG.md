@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `docpull-bench stale-citations-wayback` checks citations against real Internet
+  Archive page histories. On 12 pages (January vs October 2025), DocPull flagged
+  49% of 218 cited passages at an estimated 68% precision and 94% recall; page
+  hashing flagged all of them at 35%. Labels are a stratified sample of 60,
+  labelled by a model and published with the report.
 - Registry change pages: `changes/<pack>.json` and `CHANGES.md` list changed
   page URLs and claim counts per version, with no page content.
 - Verified registry publishers through `/.well-known/docpull-publisher.json`.

@@ -107,6 +107,20 @@ def _build_parser() -> argparse.ArgumentParser:
     stale.add_argument("--seed", type=int, action="append", dest="seeds", help="Repeat for several seeds")
     stale.add_argument("--no-semantic", action="store_true", help="Skip the docpull[vectors] arm")
     stale.add_argument("--json", action="store_true")
+    wayback = actions.add_parser(
+        "stale-citations-wayback", help="stale-citation check on real Internet Archive page histories"
+    )
+    wayback.add_argument("--work-dir", type=Path, default=Path("bench/runs/stale-citations-wayback"))
+    wayback.add_argument("--output-dir", type=Path, default=Path("bench/results/stale-citations-wayback"))
+    wayback.add_argument("--old", default="202501", help="Older snapshot month, YYYYMM")
+    wayback.add_argument("--new", default="202510", help="Newer snapshot month, YYYYMM")
+    wayback.add_argument(
+        "--labels",
+        type=Path,
+        default=None,
+        help="Labels JSON (default: labels.json in --output-dir when present)",
+    )
+    wayback.add_argument("--no-semantic", action="store_true")
     context = actions.add_parser("context", help="run the controlled context-dependency product profile")
     context.add_argument("--output-dir", type=Path, default=Path("bench/runs/context"))
     context.add_argument("--repeat", type=int, default=1)
@@ -231,6 +245,29 @@ def _stale_citations(args: argparse.Namespace) -> int:
     return 0
 
 
+def _stale_citations_wayback(args: argparse.Namespace) -> int:
+    import json as _json
+
+    from .wayback_history import run_wayback_benchmark, wayback_markdown
+
+    args.work_dir.mkdir(parents=True, exist_ok=True)
+    report = run_wayback_benchmark(
+        args.work_dir,
+        old_window=args.old,
+        new_window=args.new,
+        labels_path=args.labels or args.output_dir / "labels.json",
+        semantic=not args.no_semantic,
+    )
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    (args.output_dir / "report.json").write_text(
+        _json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    markdown = wayback_markdown(report)
+    (args.output_dir / "REPORT.md").write_text(markdown, encoding="utf-8")
+    print(markdown)
+    return 0
+
+
 def _add_run_arguments(run: argparse.ArgumentParser) -> None:
     run.add_argument("suite", type=Path)
     run.add_argument("--system", required=True)
@@ -326,6 +363,8 @@ def main(argv: list[str] | None = None) -> int:
             return _lifecycle(args)
         if args.action == "stale-citations":
             return _stale_citations(args)
+        if args.action == "stale-citations-wayback":
+            return _stale_citations_wayback(args)
         if args.action == "context":
             return _context(args)
         if args.action == "compare":
