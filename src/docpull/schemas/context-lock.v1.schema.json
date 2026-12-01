@@ -1,0 +1,91 @@
+{
+  "$id": "https://docpull.dev/schemas/context-lock.v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DocPull context lock, version 1",
+  "description": "`.docpull/context.lock.json`: the pinned sources, run, and content hashes of a DocPull project. See docs/lockfile-spec.md. Readers must ignore unknown properties.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "generated_at",
+    "docpull_version",
+    "project",
+    "run_id",
+    "sources",
+    "source_urls",
+    "source_specs",
+    "content_hashes",
+    "content_hash_summary",
+    "exports",
+    "lock_hash"
+  ],
+  "properties": {
+    "schema_version": {"const": 1},
+    "generated_at": {"type": "string", "format": "date-time"},
+    "docpull_version": {"type": "string", "minLength": 1},
+    "project": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+    "run_id": {"type": ["string", "null"], "pattern": "^[A-Za-z0-9_.-]+$"},
+    "sources": {"type": "array", "items": {"$ref": "#/$defs/source"}},
+    "source_urls": {"type": "array", "items": {"type": "string", "pattern": "^https://"}, "uniqueItems": true},
+    "source_specs": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
+    "content_hashes": {"type": "array", "items": {"$ref": "#/$defs/sha256"}},
+    "content_hash_summary": {
+      "type": "object",
+      "required": ["algorithm", "hash"],
+      "properties": {
+        "algorithm": {"const": "sha256"},
+        "hash": {"oneOf": [{"$ref": "#/$defs/sha256"}, {"type": "null"}]},
+        "record_count": {"type": "integer", "minimum": 0},
+        "content_hash_count": {"type": "integer", "minimum": 0}
+      }
+    },
+    "exports": {"type": "array", "items": {"type": "object"}},
+    "artifact": {
+      "type": "object",
+      "required": ["sha256"],
+      "properties": {
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "format": {"type": "string"},
+        "schema_version": {"type": "integer"}
+      }
+    },
+    "vectors": {
+      "type": "object",
+      "properties": {
+        "model": {"type": "string"},
+        "dim": {"type": "integer", "minimum": 1},
+        "count": {"type": "integer", "minimum": 0},
+        "sha256": {"$ref": "#/$defs/sha256"}
+      }
+    },
+    "lock_hash": {"$ref": "#/$defs/sha256"}
+  },
+  "$defs": {
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "source": {
+      "type": "object",
+      "required": ["name", "url", "type", "discover", "discovered_urls"],
+      "properties": {
+        "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+        "url": {"type": "string", "minLength": 1},
+        "type": {"type": "string"},
+        "discover": {"type": "boolean"},
+        "discovered_urls": {"type": "array", "items": {"type": "string", "pattern": "^https://"}},
+        "discovered_at": {"type": ["string", "null"]},
+        "auth": {
+          "type": "object",
+          "description": "Public description of the credential reference. Never contains a secret value.",
+          "properties": {"credential": {"type": ["string", "null"]}, "type": {"type": "string"}}
+        },
+        "fetch": {"type": "object"},
+        "search": {
+          "type": "object",
+          "required": ["query", "backend"],
+          "properties": {"query": {"type": "string"}, "backend": {"type": "string"}}
+        },
+        "alias": {"type": "string"},
+        "alias_title": {"type": "string"},
+        "alias_homepage": {"type": "string"}
+      }
+    }
+  }
+}

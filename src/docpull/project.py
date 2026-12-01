@@ -4274,6 +4274,8 @@ def _context_dependency_payload(source: ProjectSource) -> dict[str, Any]:
     fetch_options = _source_fetch_options(source)
     if fetch_options:
         payload["fetch"] = fetch_options
+    if source.search is not None:
+        payload["search"] = source.search.model_dump(mode="json")
     if alias:
         payload["alias"] = alias.name
         payload["alias_title"] = alias.title
@@ -4290,6 +4292,7 @@ _SOURCE_FETCH_OPTION_FIELDS = (
     "languages",
     "version_pattern",
     "version_inference",
+    "fetch_backend",
 )
 
 
@@ -4436,7 +4439,16 @@ def _read_context_lock(path: Path) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
+SUPPORTED_LOCK_SCHEMA_VERSIONS = (1,)
+
+
 def _validate_context_lock(config: ProjectConfig, lock: dict[str, Any]) -> None:
+    version = lock.get("schema_version")
+    if version not in SUPPORTED_LOCK_SCHEMA_VERSIONS:
+        raise ProjectError(
+            f"Context lockfile schema_version {version!r} is not supported by this DocPull "
+            f"(supported: {', '.join(map(str, SUPPORTED_LOCK_SCHEMA_VERSIONS))}); upgrade DocPull"
+        )
     locked_sources = lock.get("sources")
     if not isinstance(locked_sources, list):
         raise ProjectError("Invalid context lockfile: sources must be a list")

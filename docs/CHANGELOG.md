@@ -44,6 +44,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The default registry is verified against a built-in public key whenever
   `cryptography` is installed; `DOCPULL_REGISTRY_PUBLIC_KEY` is no longer needed.
 
+- Lockfile spec v1: `docs/lockfile-spec.md`, a published JSON Schema
+  (`context-lock.v1.schema.json`), a conformance suite, and a versioning policy.
+  Locks with an unsupported `schema_version` are refused. Search specs and
+  `fetch_backend` are pinned in the lock.
+
 ### Fixed
 
 - Discovery: sitemap URLs outside the start URL's path no longer count toward the
