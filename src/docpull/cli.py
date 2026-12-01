@@ -1712,6 +1712,10 @@ def main(argv: list[str] | None = None) -> int:
         from .claims import run_claims_cli
 
         return run_claims_cli(raw_argv[1:])
+    if raw_argv and raw_argv[0] == "inventory":
+        from .inventory import run_inventory_cli
+
+        return run_inventory_cli(raw_argv[1:])
     if raw_argv and raw_argv[0] == "skills":
         from .agent_skills import run_skills_cli
 

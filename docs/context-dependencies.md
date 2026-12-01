@@ -611,6 +611,20 @@ versions and conflicts or 0.90 for contradicted citations. The cases were writte
 for the eval, so treat the numbers as a regression gate rather than a measure on
 real sites.
 
+## Inventory (CycloneDX and SPDX)
+
+List what an agent's context depended on next to its code dependencies:
+
+```bash
+docpull inventory --format cyclonedx --output web-context.cdx.json   # CycloneDX 1.6
+docpull inventory --format spdx --output web-context.spdx.json       # SPDX 2.3
+```
+
+Each locked page is a CycloneDX `data` component or an SPDX package with its
+URL, the sha256 of the text the agent read, the fetch time, and any license,
+paywall or payment signal the page declared. The document identifies the lock
+by `lock_hash`, so the same lock always produces the same serial number.
+
 ## Cleaning up old runs
 
 Every sync keeps its run, a frozen archive, and a query index. `docpull gc`

@@ -40,6 +40,7 @@ PUBLIC_CLI_COMMANDS: tuple[CliCommand, ...] = (
     CliCommand("impact", "Report saved citations that a source change made stale or broken", tier="core"),
     CliCommand("claims", "List facts locked pages state (prices, limits, dates) and where sources disagree"),
     CliCommand("reliance", "Index which saved outputs cite which claims and pages"),
+    CliCommand("inventory", "Write the locked web context as a CycloneDX or SPDX document"),
     CliCommand("skills", "Install DocPull's agent skill for Claude Code, Codex, or Cursor"),
     CliCommand("deps", "Show context dependency and lockfile status"),
     CliCommand("sources", "List bundled context source aliases"),

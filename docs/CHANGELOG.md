@@ -57,6 +57,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   accepted answers, paper identifiers, dataset shape. Transcript claims keep the
   segment time. Blog and news hosts are classed as articles, `/products/` pages
   as products.
+- `docpull inventory --format cyclonedx|spdx` writes the locked web context
+  as a CycloneDX 1.6 or SPDX 2.3 document (validated against both schemas).
 - Opt-in social sources (`type: social`): Hacker News, Bluesky and Mastodon
   through their public APIs; Reddit and X with your own token. A post and its
   direct replies become records; nothing social is fetched unless named.
