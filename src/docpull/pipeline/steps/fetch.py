@@ -294,6 +294,25 @@ class FetchStep:
                     )
                 return ctx
 
+            if response.status_code == 402:
+                # Pay-per-crawl (HTTP 402 with a ``crawler-price`` header): record the
+                # asking price and skip. DocPull never pays or retries with payment.
+                price = _header_get(response.headers, "crawler-price")
+                ctx.metadata["payment_required"] = {"crawler_price": price} if price else {}
+                reason = f"Payment required (402){f': crawler-price {price}' if price else ''}"
+                ctx.mark_skipped(reason, SkipReason.PAYMENT_REQUIRED)
+                if emit:
+                    emit(
+                        FetchEvent(
+                            type=EventType.FETCH_SKIPPED,
+                            url=url,
+                            status_code=402,
+                            message=f"Skipped: {reason}",
+                            skip_reason=SkipReason.PAYMENT_REQUIRED,
+                        )
+                    )
+                return ctx
+
             if 400 <= response.status_code < 500:
                 ctx.mark_skipped(f"HTTP {response.status_code}", SkipReason.HTTP_ERROR)
                 logger.debug(f"Skipping {url}: HTTP {response.status_code}")

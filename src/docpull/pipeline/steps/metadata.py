@@ -125,6 +125,45 @@ def jsonld_only_facts(soup: BeautifulSoup) -> list[dict[str, str]]:
     return facts
 
 
+def _paywalled(node: Any, depth: int = 0) -> bool:
+    if depth > 8:
+        return False
+    if isinstance(node, list):
+        return any(_paywalled(item, depth + 1) for item in node)
+    if isinstance(node, dict):
+        value = node.get("isAccessibleForFree")
+        if value is False or (isinstance(value, str) and value.strip().casefold() == "false"):
+            return True
+        return any(_paywalled(item, depth + 1) for item in node.values() if isinstance(item, dict | list))
+    return False
+
+
+def rights_signals(soup: BeautifulSoup) -> dict[str, Any]:
+    """License and access signals a page declares about itself.
+
+    ``paywalled``: JSON-LD ``isAccessibleForFree: false``. ``license_url``: a
+    ``<link rel="license">``. ``rsl_license_url``: a license link with type
+    ``application/rsl+xml`` (Really Simple Licensing). Absent keys mean the page
+    declared nothing, not that use is allowed.
+    """
+    signals: dict[str, Any] = {}
+    if any(_paywalled(document) for document in _jsonld_documents(soup)):
+        signals["paywalled"] = True
+    for link in soup.find_all("link"):
+        rel = link.get("rel") or []
+        rels = {str(item).casefold() for item in (rel if isinstance(rel, list) else [rel])}
+        if "license" not in rels:
+            continue
+        href = str(link.get("href") or "").strip()
+        if not href:
+            continue
+        if "rsl" in str(link.get("type") or "").casefold():
+            signals.setdefault("rsl_license_url", href)
+        else:
+            signals.setdefault("license_url", href)
+    return signals
+
+
 class MetadataStep:
     """
     Pipeline step that extracts metadata from HTML.
@@ -226,6 +265,9 @@ class MetadataStep:
 
             if description:
                 ctx.metadata["description"] = description
+            rights = rights_signals(soup)
+            if rights:
+                ctx.metadata["rights_signals"] = rights
 
             if self._extract_rich and self._rich_extractor:
                 rich_meta = self._rich_extractor.extract(ctx.html, ctx.url)

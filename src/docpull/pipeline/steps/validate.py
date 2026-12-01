@@ -119,6 +119,11 @@ class ValidateStep:
                 )
             return ctx
 
+        licenses = getattr(self._robots_checker, "get_licenses", None)
+        declared = licenses(url) if callable(licenses) else []
+        if isinstance(declared, list) and declared:
+            ctx.metadata["robots_licenses"] = declared
+
         # 3. Check if output file already exists
         if self._check_existing and ctx.output_path.exists():
             ctx.mark_skipped("Output file already exists", SkipReason.FILE_EXISTS)

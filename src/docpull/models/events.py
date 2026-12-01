@@ -29,6 +29,7 @@ class SkipReason(str, Enum):
     NO_CONTENT_EXTRACTED = "no_content_extracted"
     NO_CONTENT_TO_SAVE = "no_content_to_save"
     SOFT_404 = "soft_404"
+    PAYMENT_REQUIRED = "payment_required"
 
 
 class EventType(str, Enum):

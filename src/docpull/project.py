@@ -4444,6 +4444,8 @@ SUPPORTED_LOCK_SCHEMA_VERSIONS = (1,)
 
 def _validate_context_lock(config: ProjectConfig, lock: dict[str, Any]) -> None:
     version = lock.get("schema_version")
+    if version is None:
+        raise ProjectError("Context lockfile has no schema_version; regenerate it with `docpull sync`")
     if version not in SUPPORTED_LOCK_SCHEMA_VERSIONS:
         raise ProjectError(
             f"Context lockfile schema_version {version!r} is not supported by this DocPull "

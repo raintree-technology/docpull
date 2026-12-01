@@ -65,6 +65,23 @@ Implementation: `src/docpull/security/optout.py`,
 `src/docpull/pipeline/steps/fetch.py` (headers),
 `src/docpull/pipeline/steps/convert.py` (meta tags).
 
+## License and payment signals
+
+docpull records what a page and its site declare about use, on
+`metadata.record.rights`. It never pays, never bypasses a paywall, and never
+decides for you whether a use is allowed.
+
+- `license_url`: a `<link rel="license">` on the page.
+- `rsl_license_url`: a license link of type `application/rsl+xml`
+  (Really Simple Licensing).
+- `robots_licenses`: `License:` lines in the site's robots.txt (RSL).
+- `paywalled`: JSON-LD `isAccessibleForFree: false`.
+- `payment_required` and `crawler_price`: the site answered HTTP 402
+  (pay-per-crawl). The page is skipped with reason `payment_required` and
+  the asking price from the `crawler-price` header is recorded.
+
+A missing key means the page declared nothing, not that reuse is allowed.
+
 ## Scope boundaries
 
 - HTTPS-only fetching by default, with URL validation, private-network

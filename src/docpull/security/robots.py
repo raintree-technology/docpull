@@ -42,6 +42,18 @@ class _RobotsResponse:
 class _RobotsCacheEntry:
     parser: RobotFileParser | None
     status: str
+    licenses: tuple[str, ...] = ()
+
+
+def _license_directives(text: str) -> tuple[str, ...]:
+    """``License:`` lines (Really Simple Licensing) from a robots.txt body."""
+    found: list[str] = []
+    for line in text.splitlines():
+        key, sep, value = line.split("#", 1)[0].partition(":")
+        value = value.strip()
+        if sep and key.strip().casefold() == "license" and value and value not in found:
+            found.append(value[:2048])
+    return tuple(found[:8])
 
 
 class _PinnedHTTPSConnection(http.client.HTTPSConnection):
@@ -179,7 +191,11 @@ class RobotsChecker:
                     return _RobotsCacheEntry(parser=None, status="error")
 
                 self.logger.debug(f"Loaded robots.txt for {domain}")
-                return _RobotsCacheEntry(parser=parser, status="present")
+                return _RobotsCacheEntry(
+                    parser=parser,
+                    status="present",
+                    licenses=tuple(urljoin(current_url, item) for item in _license_directives(response.text)),
+                )
 
             # RFC 9309 §2.3.1.3: treat 4xx as "no robots.txt" (allow).
             # 5xx is treated conservatively as "error" (block) since the site
@@ -365,6 +381,10 @@ class RobotsChecker:
         except Exception as err:
             self.logger.debug("Could not read Sitemap entries for %s: %s", url, err)
             return []
+
+    def get_licenses(self, url: str) -> list[str]:
+        """License URLs a site declares in robots.txt (RSL ``License:`` lines)."""
+        return list(self._get_entry(url).licenses)
 
     def get_stats(self) -> dict:
         """Get cache statistics."""

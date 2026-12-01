@@ -49,6 +49,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Locks with an unsupported `schema_version` are refused. Search specs and
   `fetch_backend` are pinned in the lock.
 
+- Rights signals on `metadata.record.rights`: page license links, RSL license
+  links and robots.txt `License:` lines, JSON-LD paywall markers. HTTP 402
+  (pay-per-crawl) pages are skipped as `payment_required` with the asking price
+  recorded; DocPull never pays.
+
 ### Fixed
 
 - Discovery: sitemap URLs outside the start URL's path no longer count toward the

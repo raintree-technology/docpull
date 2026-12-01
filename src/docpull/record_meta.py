@@ -137,7 +137,33 @@ def annotate_record(
         "first_party": resolved,
         "first_party_rule": first_party_rule,
     }
+    rights = record_rights(metadata)
+    if rights:
+        metadata["record"]["rights"] = rights
     return record
+
+
+def record_rights(metadata: dict[str, Any]) -> dict[str, Any]:
+    """What the page and its site declared about use: licenses, paywall, pay-per-crawl.
+
+    Declarations only. DocPull records them; it never pays, bypasses a paywall,
+    or decides whether a use is allowed.
+    """
+    rights: dict[str, Any] = {}
+    signals = metadata.get("rights_signals")
+    if isinstance(signals, dict):
+        for key in ("license_url", "rsl_license_url", "paywalled"):
+            if signals.get(key):
+                rights[key] = signals[key]
+    robots = metadata.get("robots_licenses")
+    if isinstance(robots, list) and robots:
+        rights["robots_licenses"] = [str(item) for item in robots][:8]
+    payment = metadata.get("payment_required")
+    if isinstance(payment, dict):
+        rights["payment_required"] = True
+        if payment.get("crawler_price"):
+            rights["crawler_price"] = str(payment["crawler_price"])[:200]
+    return rights
 
 
 def record_meta(record: dict[str, Any]) -> dict[str, Any]:
@@ -146,7 +172,14 @@ def record_meta(record: dict[str, Any]) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-__all__ = ["annotate_record", "annotate_syndication", "infer_first_party", "infer_kind", "record_meta"]
+__all__ = [
+    "annotate_record",
+    "annotate_syndication",
+    "infer_first_party",
+    "infer_kind",
+    "record_meta",
+    "record_rights",
+]
 
 
 # --- syndication -------------------------------------------------------------

@@ -173,10 +173,10 @@ def test_unknown_lock_alias_degrades_with_warning(tmp_path: Path, caplog: pytest
         "alias": "retired-alias",
     }
     with caplog.at_level(logging.WARNING):
-        _validate_context_lock(config, {"sources": [item]})
+        _validate_context_lock(config, {"schema_version": 1, "sources": [item]})
     assert "retired-alias" in caplog.text
     with pytest.raises(ProjectError, match="records no URL"):
-        _validate_context_lock(config, {"sources": [{**item, "url": None}]})
+        _validate_context_lock(config, {"schema_version": 1, "sources": [{**item, "url": None}]})
 
 
 def test_large_diff_is_bounded() -> None:
