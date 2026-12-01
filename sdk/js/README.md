@@ -39,6 +39,20 @@ local pack without making a network request.
 `DocumentRecord`) mirror the field names written by the Python side and keep
 unknown fields as forward-compatible metadata.
 
+## Read a project lock
+
+```ts
+import { readContextLock, readLockedClaims, verifyContextLock } from "@raintree-technology/docpull-sdk";
+
+const lock = await readContextLock("."); // .docpull/context.lock.json, spec v1
+const { ok } = await verifyContextLock("."); // recomputes lock_hash like the Python writer
+const claims = await readLockedClaims("."); // claims.jsonl of the pinned run
+console.log(lock.run_id, ok, claims.filter((claim) => claim.attribute === "price"));
+```
+
+Locks with a `schema_version` this SDK does not know are refused. The format
+is specified in [docs/lockfile-spec.md](../../docs/lockfile-spec.md).
+
 ## Run the CLI
 
 ```ts

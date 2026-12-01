@@ -57,6 +57,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   accepted answers, paper identifiers, dataset shape. Transcript claims keep the
   segment time. Blog and news hosts are classed as articles, `/products/` pages
   as products.
+- TypeScript SDK reads project locks: `readContextLock`, `verifyContextLock`
+  (recomputes `lock_hash` like the Python writer), `readLockedClaims`,
+  `readLockedDocuments`.
 - MCP server instructions name only the tools the running toolset exposes.
 - The Claude Code and Codex plugins start the MCP server with the `core` and
   `project` toolsets; `DOCPULL_MCP_TOOLSET` overrides.

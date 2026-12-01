@@ -224,3 +224,4 @@ mise.*.local.toml
 mise.local.lock
 mise.*.local.lock
 .mise/
+!sdk/js/test-fixtures/project/.docpull/

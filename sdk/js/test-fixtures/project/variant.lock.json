@@ -1,0 +1,52 @@
+{
+  "artifact": {
+    "format": "zip",
+    "schema_version": 1,
+    "sha256": "afbec7b0d91dd6f787b5b5403c0af290c6e35018a43dee429af3882e40e85ed4"
+  },
+  "content_hash_summary": {
+    "algorithm": "sha256",
+    "content_hash_count": 2,
+    "hash": "32d785a26b25dcfae20d90f959d484853a1ee288e4d71914129f7909db36a19f",
+    "record_count": 2
+  },
+  "content_hashes": [
+    "0f5f3db0c975a99b8796da1cf70aa85ce60f2c0d3491bd81b64c02d2ce2bc260",
+    "be651d5a8e97690fbb1fafd9b89ea7bb5458b27b1d24a449c67ca762317ac1df"
+  ],
+  "docpull_version": "6.11.0",
+  "exports": [],
+  "generated_at": "2026-12-01T03:07:31.768550+00:00",
+  "lock_hash": "0476d8670647295b5d1662116f492aa0d83ec131d2bd6adbb17598bf029ddb1b",
+  "project": "demo",
+  "run_id": "run_1",
+  "schema_version": 1,
+  "source_specs": [
+    "https://a.example.com/pricing"
+  ],
+  "source_urls": [
+    "https://a.example.com/pricing"
+  ],
+  "sources": [
+    {
+      "auth": {
+        "credential": null,
+        "policy": "none",
+        "ready": true,
+        "source_name": "alpha",
+        "type": "none"
+      },
+      "discover": false,
+      "discovered_at": null,
+      "discovered_urls": [],
+      "name": "alpha",
+      "type": "auto",
+      "url": "https://a.example.com/pricing",
+      "fetch": {
+        "rate_limit": 1.0,
+        "tiny": 1e-05,
+        "note": "café ✓  "
+      }
+    }
+  ]
+}
