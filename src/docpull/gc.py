@@ -36,7 +36,16 @@ from .project import (
     project_paths,
 )
 
-__all__ = ["GC_SCHEMA_VERSION", "GCError", "collect_garbage", "run_gc_cli"]
+__all__ = [
+    "GC_SCHEMA_VERSION",
+    "GCError",
+    "add_hold",
+    "collect_garbage",
+    "load_holds",
+    "release_hold",
+    "run_gc_cli",
+    "run_hold_cli",
+]
 
 GC_SCHEMA_VERSION = 1
 
@@ -172,9 +181,106 @@ def _protected_runs(project_root: Path, paths: ProjectPaths) -> dict[str, str]:
         protect(paths.latest_run.read_text(encoding="utf-8").strip(), "latest_run")
     for run_id, tag in _release_runs(paths):
         protect(run_id, f"release:{tag}")
+    for run_id, hold in load_holds(paths).items():
+        protect(run_id, f"hold:{hold.get('reason') or 'unspecified'}")
     for run_id, source in _citation_runs(project_root):
         protect(run_id, f"citation:{source}")
     return protected
+
+
+# --- legal holds -------------------------------------------------------------
+# A hold keeps a run, its frozen archive, and its index rows through every gc,
+# whatever the retention settings say, until it is released.
+
+HOLDS_FILENAME = "holds.json"
+
+
+def _holds_path(paths: ProjectPaths) -> Path:
+    return paths.state / HOLDS_FILENAME
+
+
+def load_holds(paths: ProjectPaths) -> dict[str, dict[str, Any]]:
+    path = _holds_path(paths)
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as err:
+        # Fail closed: an unreadable holds file must not let gc delete held runs.
+        raise GCError(f"Cannot read {path}: {err}; fix or remove it before running gc") from err
+    holds = data.get("holds") if isinstance(data, dict) else None
+    return {str(k): v for k, v in holds.items() if isinstance(v, dict)} if isinstance(holds, dict) else {}
+
+
+def _write_holds(paths: ProjectPaths, holds: dict[str, dict[str, Any]]) -> None:
+    path = _holds_path(paths)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(
+        json.dumps({"schema_version": 1, "holds": holds}, indent=2, sort_keys=True) + "\n", "utf-8"
+    )
+    os.replace(tmp, path)
+
+
+def add_hold(run_id: str, *, reason: str, root: Path | None = None) -> dict[str, Any]:
+    if not _RUN_ID_RE.fullmatch(run_id):
+        raise GCError(f"Invalid run id: {run_id!r}")
+    paths = project_paths(find_project_root(root or Path.cwd()))
+    if not (paths.runs / run_id).is_dir():
+        raise GCError(f"No run {run_id} in {paths.runs}")
+    with file_lock(paths.state / _SYNC_LOCK_FILENAME):
+        holds = load_holds(paths)
+        hold = {
+            "reason": reason.strip() or "unspecified",
+            "created_at": datetime.now().astimezone().isoformat(),
+        }
+        holds[run_id] = hold
+        _write_holds(paths, holds)
+    return hold
+
+
+def release_hold(run_id: str, *, root: Path | None = None) -> bool:
+    paths = project_paths(find_project_root(root or Path.cwd()))
+    with file_lock(paths.state / _SYNC_LOCK_FILENAME):
+        holds = load_holds(paths)
+        if run_id not in holds:
+            return False
+        del holds[run_id]
+        _write_holds(paths, holds)
+    return True
+
+
+def run_hold_cli(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="docpull hold", description="Keep runs through gc and retention (legal holds)"
+    )
+    sub = parser.add_subparsers(dest="action", required=True)
+    add = sub.add_parser("add", help="Hold a run")
+    add.add_argument("run_id")
+    add.add_argument("--reason", required=True, help="Why the run is held, e.g. a matter or ticket id")
+    release = sub.add_parser("release", help="Release a hold")
+    release.add_argument("run_id")
+    sub.add_parser("list", help="List holds")
+    args = parser.parse_args(argv)
+    try:
+        if args.action == "add":
+            add_hold(args.run_id, reason=args.reason)
+            print(f"Held {args.run_id}: {args.reason}")
+        elif args.action == "release":
+            if not release_hold(args.run_id):
+                print(f"docpull hold: {args.run_id} is not held", file=sys.stderr)
+                return 1
+            print(f"Released {args.run_id}")
+        else:
+            holds = load_holds(project_paths(find_project_root(Path.cwd())))
+            for run_id, hold in sorted(holds.items()):
+                print(f"{run_id}\t{hold.get('created_at', '')}\t{hold.get('reason', '')}")
+            if not holds:
+                print("No holds")
+    except (GCError, ProjectError) as err:
+        print(f"docpull hold: {err}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def _release_runs(paths: ProjectPaths) -> list[tuple[str, str]]:
@@ -356,22 +462,40 @@ def _format_bytes(value: int) -> str:
     return f"{value} B"
 
 
+def _retention_defaults() -> dict[str, Any]:
+    try:
+        config = load_project_config(find_project_root(Path.cwd()))
+    except ProjectError:
+        return {}
+    return config.retention.model_dump() if config.retention is not None else {}
+
+
 def run_gc_cli(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="docpull gc",
         description="Remove old project runs, frozen archives, and query indexes (dry run unless --yes)",
     )
-    parser.add_argument("--keep", type=int, default=5, help="Newest runs to keep (default 5, minimum 1)")
+    parser.add_argument(
+        "--keep",
+        type=int,
+        default=None,
+        help="Newest runs to keep (default: retention.keep_runs in docpull.yaml, else 5)",
+    )
     parser.add_argument(
         "--older-than",
         type=float,
         dest="older_than_days",
         metavar="DAYS",
-        help="Only delete runs older than DAYS",
+        help="Only delete runs older than DAYS (default: retention.max_age_days)",
     )
     parser.add_argument("--yes", action="store_true", help="Delete; without it nothing is removed")
     parser.add_argument("--json", action="store_true", help="Print the plan or result as JSON")
     args = parser.parse_args(argv)
+    retention = _retention_defaults()
+    if args.keep is None:
+        args.keep = retention.get("keep_runs") or 5
+    if args.older_than_days is None:
+        args.older_than_days = retention.get("max_age_days")
     if args.keep < 1:
         parser.error("--keep must be at least 1")
     if args.older_than_days is not None and args.older_than_days < 0:

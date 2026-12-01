@@ -506,6 +506,15 @@ class ProjectQueryConfig(BaseModel):
     model_config = {"extra": "forbid"}
 
 
+class ProjectRetentionConfig(BaseModel):
+    """Defaults for ``docpull gc``: how many runs to keep and for how long. Held runs are never deleted."""
+
+    keep_runs: int | None = Field(None, ge=1)
+    max_age_days: float | None = Field(None, ge=0)
+
+    model_config = {"extra": "forbid"}
+
+
 class ProjectFreshnessConfig(BaseModel):
     """Project defaults for ``stale_after`` and ``max_content_age``; sources override them."""
 
@@ -555,6 +564,7 @@ class ProjectConfig(BaseModel):
     # Omitted from docpull.yaml unless set, so existing configs round-trip unchanged.
     query: ProjectQueryConfig | None = None
     freshness: ProjectFreshnessConfig | None = None
+    retention: ProjectRetentionConfig | None = None
     # Context contract: facts the agent must know. CI fails on uncovered or disputed needs.
     needs: list[ContextNeed] | None = None
 
@@ -3469,6 +3479,8 @@ def save_project_config(root: Path, config: ProjectConfig) -> None:
         data.pop("freshness", None)
     if data.get("needs") is None:
         data.pop("needs", None)
+    if data.get("retention") is None:
+        data.pop("retention", None)
     if isinstance(data.get("ci"), dict) and data["ci"].get("max_disputed_claims") is None:
         data["ci"].pop("max_disputed_claims", None)
     crawl = data.get("crawl")

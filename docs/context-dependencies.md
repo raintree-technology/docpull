@@ -636,8 +636,26 @@ docpull gc --keep 3 --yes     # keep the newest 3 runs, delete the rest
 docpull gc --older-than 30 --yes
 ```
 
-It never removes the locked run, the latest run, runs a release points at, or
-runs that a `ci.citations` file cites.
+It never removes the locked run, the latest run, runs a release points at,
+runs that a `ci.citations` file cites, or held runs.
+
+Set retention defaults in `docpull.yaml`; flags override them:
+
+```yaml
+retention:
+  keep_runs: 10
+  max_age_days: 90
+```
+
+A legal hold keeps a run, its archive and its index through every gc until it
+is released. Holds live in `.docpull/holds.json`; if that file cannot be read,
+gc refuses to run rather than risk deleting a held run.
+
+```bash
+docpull hold add run_20261130 --reason "matter 42"
+docpull hold list
+docpull hold release run_20261130
+```
 
 ## Document versions
 

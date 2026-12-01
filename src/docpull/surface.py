@@ -51,6 +51,7 @@ PUBLIC_CLI_COMMANDS: tuple[CliCommand, ...] = (
     CliCommand("review", "Write a source-health/diff review for a run"),
     CliCommand("release", "Create versioned context-pack release artifacts"),
     CliCommand("gc", "Remove old project runs, archives, and query indexes (dry run unless --yes)"),
+    CliCommand("hold", "Keep runs through gc and retention (legal holds)"),
     CliCommand("readiness", "Map the last sync to AgentReady checks for each source (local, no fetch)"),
     CliCommand("ci", "Run Context CI checks for project or pack context", tier="core"),
     CliCommand("watch", "Sync, diff, and export one source"),

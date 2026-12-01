@@ -182,3 +182,42 @@ def test_vector_sidecars_follow_their_archive(project) -> None:
     assert f"{digests['run_2']}.vectors-bge-small-en-v1.5.sqlite" not in names
     assert f"{digests['run_5']}.vectors-bge-small-en-v1.5.sqlite" in names
     assert "notes.vectors-x.sqlite" in names
+
+
+def test_held_runs_survive_gc_until_released(project, capsys) -> None:
+    from docpull.gc import run_hold_cli
+
+    root, digests = project
+    assert run_hold_cli(["add", "run_1", "--reason", "matter 42"]) == 0
+    assert run_gc_cli(["--keep", "1", "--yes"]) == 0
+    capsys.readouterr()
+    assert "run_1" in _run_dirs(root)
+    assert f"{digests['run_1']}.zip" in {p.name for p in (_state(root) / "artifacts").iterdir()}
+    assert run_hold_cli(["list"]) == 0
+    assert "matter 42" in capsys.readouterr().out
+    assert run_hold_cli(["release", "run_1"]) == 0
+    assert run_gc_cli(["--keep", "1", "--yes"]) == 0
+    assert "run_1" not in _run_dirs(root)
+
+
+def test_hold_rejects_unknown_runs(project, capsys) -> None:
+    from docpull.gc import run_hold_cli
+
+    assert run_hold_cli(["add", "run_99", "--reason", "x"]) == 1
+    assert "No run run_99" in capsys.readouterr().err
+
+
+def test_unreadable_holds_file_fails_closed(project) -> None:
+    root, _ = project
+    (_state(root) / "holds.json").write_text("{not json", encoding="utf-8")
+    with pytest.raises(GCError, match="holds.json"):
+        collect_garbage(keep=1, dry_run=False)
+    assert len(_run_dirs(root)) == 5
+
+
+def test_retention_config_sets_gc_defaults(project, capsys) -> None:
+    root, _ = project
+    config = (root / "docpull.yaml").read_text(encoding="utf-8")
+    (root / "docpull.yaml").write_text(config + "retention:\n  keep_runs: 2\n", encoding="utf-8")
+    assert run_gc_cli(["--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["deleted_runs"] == ["run_1", "run_2", "run_3"]
