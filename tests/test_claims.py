@@ -311,3 +311,29 @@ def test_reliance_index_names_outputs_affected_by_a_claim_change(
     diff = diff_project(root=tmp_path, from_run_id="run_1", to_run_id="run_2", claims=True)["claims"]
     assert diff["summary"]["affected_outputs"] == 1
     assert diff["changed"][0]["relied_on_by"][0]["citation"] == "c1"
+
+
+def test_syndication_groups_copies_across_sites_earliest_first() -> None:
+    from docpull.record_meta import annotate_syndication
+
+    body = " ".join(f"word{i} appears in the syndicated article body" for i in range(60))
+    records = [
+        {
+            "url": "https://news.example.org/a",
+            "content": body + " extra tail",
+            "metadata": {"dates": {"published_at": "2026-05-02"}},
+        },
+        {
+            "url": "https://origin.example.com/post",
+            "content": body,
+            "metadata": {"dates": {"published_at": "2026-05-01"}},
+        },
+        {"url": "https://origin.example.com/other", "content": "unrelated " * 200, "metadata": {}},
+        {"url": "https://mirror.example.net/b", "content": "short text", "metadata": {}},
+    ]
+    assert annotate_syndication(records) == 1
+    copy = records[0]["metadata"]["record"]["syndication"]
+    original = records[1]["metadata"]["record"]["syndication"]
+    assert copy["role"] == "copy" and original["role"] == "original"
+    assert copy["original"] == "https://origin.example.com/post" == original["original"]
+    assert "syndication" not in records[2]["metadata"].get("record", {})

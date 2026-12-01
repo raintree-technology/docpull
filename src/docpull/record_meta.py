@@ -146,4 +146,113 @@ def record_meta(record: dict[str, Any]) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-__all__ = ["annotate_record", "infer_first_party", "infer_kind", "record_meta"]
+__all__ = ["annotate_record", "annotate_syndication", "infer_first_party", "infer_kind", "record_meta"]
+
+
+# --- syndication -------------------------------------------------------------
+
+_SHINGLE = 5
+_HASHES = 32
+_BANDS = 8
+SYNDICATION_THRESHOLD = 0.8
+
+
+def _shingles(text: str) -> set[int]:
+    import hashlib
+
+    words = re.findall(r"[^\W_]+", text.lower())[:4000]
+    if len(words) < _SHINGLE * 4:
+        return set()  # too short to call two pages the same article
+    hashes = (
+        int.from_bytes(
+            hashlib.blake2b(" ".join(words[i : i + _SHINGLE]).encode(), digest_size=8).digest(), "big"
+        )
+        for i in range(len(words) - _SHINGLE + 1)
+    )
+    # A fixed 1-in-4 sample of shingles: Jaccard on the sample estimates the full one.
+    return {value for value in hashes if value % 4 == 0}
+
+
+def _signature(shingles: set[int]) -> tuple[int, ...]:
+    mask = (1 << 64) - 1
+    return tuple(
+        min(((s ^ (seed * 0x9E3779B97F4A7C15)) * 0xBF58476D1CE4E5B9) & mask for s in shingles)
+        for seed in range(1, _HASHES + 1)
+    )
+
+
+def annotate_syndication(records: list[dict[str, Any]]) -> int:
+    """Group near-identical pages published on different sites.
+
+    Sets ``metadata.record.syndication = {group, original, role}`` on members of
+    a group; the earliest dated page (``published_at``, else ``updated_at``) is
+    the ``original``, the rest are ``copy``. Returns the number of groups.
+    """
+    from .freshness import record_dates
+
+    if len({registrable_domain(str(r.get("url") or "")) for r in records}) < 2:
+        return 0  # copies only count across sites
+    items = []
+    for index, record in enumerate(records):
+        shingles = _shingles(str(record.get("content") or ""))
+        if shingles:
+            items.append((index, shingles, _signature(shingles)))
+    rows = _HASHES // _BANDS
+    buckets: dict[tuple[int, tuple[int, ...]], list[int]] = {}
+    for position, (_, _, signature) in enumerate(items):
+        for band in range(_BANDS):
+            buckets.setdefault((band, signature[band * rows : (band + 1) * rows]), []).append(position)
+    parent = list(range(len(items)))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for members in buckets.values():
+        for a, b in zip(members, members[1:], strict=False):
+            left, right = items[a], items[b]
+            domain_a = registrable_domain(str(records[left[0]].get("url") or ""))
+            domain_b = registrable_domain(str(records[right[0]].get("url") or ""))
+            if domain_a == domain_b:
+                continue
+            overlap = len(left[1] & right[1]) / max(1, len(left[1] | right[1]))
+            if overlap >= SYNDICATION_THRESHOLD:
+                parent[find(a)] = find(b)
+    groups: dict[int, list[int]] = {}
+    for position in range(len(items)):
+        groups.setdefault(find(position), []).append(position)
+    count = 0
+    for members in groups.values():
+        indices = [items[m][0] for m in members]
+        if len({registrable_domain(str(records[i].get("url") or "")) for i in indices}) < 2:
+            continue
+        count += 1
+
+        def sort_key(i: int) -> tuple[str, str]:
+            meta_dates = (records[i].get("metadata") or {}).get("dates")
+            dates = meta_dates if isinstance(meta_dates, dict) and meta_dates else record_dates(records[i])
+            return (
+                str(dates.get("published_at") or dates.get("updated_at") or "9999"),
+                str(records[i].get("url")),
+            )
+
+        ordered = sorted(indices, key=sort_key)
+        original = str(records[ordered[0]].get("url") or "")
+        group_id = "syn_" + hashlib_sha(original)[:12]
+        for i in ordered:
+            meta = records[i].setdefault("metadata", {}).setdefault("record", {})
+            meta["syndication"] = {
+                "group": group_id,
+                "original": original,
+                "role": "original" if i == ordered[0] else "copy",
+                "rule": "shingle_jaccard>=0.8",
+            }
+    return count
+
+
+def hashlib_sha(text: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()

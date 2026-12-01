@@ -3180,6 +3180,9 @@ def _finalize_project_run(
             source_type=source.type if source else None,
             first_party=source.first_party if source else None,
         )
+    from .record_meta import annotate_syndication
+
+    annotate_syndication(records)
     source_entries = _write_run_sources(run_dir, records)
     chunks = _build_chunks(records)
     _write_jsonl(run_dir / "documents.jsonl", records)

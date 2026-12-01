@@ -38,6 +38,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `docpull reliance` indexes which saved outputs cite which claims and pages;
   `diff --claims` names the outputs a changed claim affects.
 
+- Syndication: near-identical pages on different sites are grouped in
+  `metadata.record.syndication` (`group`, `original`, `role`); the earliest dated
+  page is the original.
 - The default registry is verified against a built-in public key whenever
   `cryptography` is installed; `DOCPULL_REGISTRY_PUBLIC_KEY` is no longer needed.
 
