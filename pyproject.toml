@@ -8,7 +8,7 @@ version = "6.11.0"
 dynamic = []
 description = "Web context for AI agents: fetch, lock, cite, and track changes to any public web source"
 readme = {file = "README.md", content-type = "text/markdown"}
-requires-python = ">=3.11"
+requires-python = ">=3.11.5"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [
@@ -229,7 +229,7 @@ constraint-dependencies = [
     "h2>=4.4.1",
     "multidict>=6.9.1",
     "accelerate>=1.15.0",
-    "soupsieve>=2.9",
+    "soupsieve>=4.0.0",
     "virtualenv>=21.14.9",
 ]
 
