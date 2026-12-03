@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Lock soupsieve 4.1.4 in `uv.lock` and `bench/uv.lock` to clear two soupsieve
+  advisories. Every patched soupsieve release requires Python 3.11.5 or newer,
+  so `requires-python` is now `>=3.11.5`.
+
 ## [6.11.0] - 2026-11-30
 
 ### Changed
