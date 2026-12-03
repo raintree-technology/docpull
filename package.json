@@ -1,7 +1,7 @@
 {
   "name": "docpull",
   "private": true,
-  "packageManager": "bun@1.4.4",
+  "packageManager": "bun@1.4.5",
   "scripts": {
     "build": "uv run --locked --with-requirements requirements-release.txt python scripts/build_release.py --verify-reproducible --clean",
     "test": "uv run --locked --all-extras python -m pytest -q && bun run --cwd sdk/js test",
@@ -18,7 +18,7 @@
     "sdk/js"
   ],
   "engines": {
-    "node": "24.x"
+    "node": "26.x"
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.6"
