@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "docpull-bench"
 version = "0.2.0"
 description = "Independent, reproducible web-context benchmark lab"
-requires-python = ">=3.11"
+requires-python = ">=3.11.5"
 license = "MIT"
 dependencies = [
     "docpull",
@@ -42,7 +42,7 @@ constraint-dependencies = [
     "cryptography>=50.0.0",
     "h2>=4.4.1",
     "multidict>=6.9.1",
-    "soupsieve>=2.9",
+    "soupsieve>=4.0.0",
     "httpx2>=2.13.1",
     "httpcore2>=2.13.1",
 ]
