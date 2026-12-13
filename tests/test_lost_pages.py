@@ -60,6 +60,36 @@ def test_sync_refused_by_every_page_fails_without_an_earlier_lock(
     assert not (tmp_path / ".docpull/context.lock.json").exists()
 
 
+@pytest.mark.parametrize("status_code", [401, 402, 403, 429])
+def test_one_refused_page_keeps_its_place_in_the_lock(
+    tmp_path: Path, site: dict[str, Any], status_code: int
+) -> None:
+    site.update({A: page("index"), A + "1": page("one refunds")})
+    make_project(tmp_path, a=A)
+    edit_config(tmp_path, lambda c: c["sources"][0].update(discovered_urls=[A + "1"]))
+    sync_project(root=tmp_path, run_id="r1")
+    site[A + "1"] = status_code
+
+    run = sync_project(root=tmp_path, run_id="r2")
+    assert (run["status"], run["complete"]) == ("partial", False)
+    assert (run["summary"]["failed_count"], run["summary"]["skipped_count"]) == (1, 0)
+    error = project_module._read_jsonl(tmp_path / ".docpull/runs/r2/errors.jsonl")[0]
+    assert (error["url"], error["status_code"]) == (A + "1", status_code)
+    assert lock(tmp_path)["run_id"] == "r1"
+
+
+@pytest.mark.parametrize("status_code", [404, 410])
+def test_one_removed_page_leaves_the_lock(tmp_path: Path, site: dict[str, Any], status_code: int) -> None:
+    site.update({A: page("index"), A + "1": page("one refunds")})
+    make_project(tmp_path, a=A)
+    edit_config(tmp_path, lambda c: c["sources"][0].update(discovered_urls=[A + "1"]))
+    sync_project(root=tmp_path, run_id="r1")
+    site[A + "1"] = status_code
+
+    assert sync_project(root=tmp_path, run_id="r2")["status"] == "success"
+    assert run_urls(tmp_path, lock(tmp_path)["run_id"]) == [A]
+
+
 def test_page_that_was_never_locked_does_not_hold_the_lock_back(tmp_path: Path, site: dict[str, Any]) -> None:
     site.update({A: page("index"), A + "1": 503})
     make_project(tmp_path, a=A)
@@ -147,6 +177,10 @@ def test_typed_source_that_loses_one_page_is_partial_and_keeps_lock(
     site[A + "privacy"] = 503
     run = sync_project(root=tmp_path, run_id="r2")
     assert (run["status"], run["complete"], run["summary"]["failed_count"]) == ("partial", False, 1)
+    assert lock(tmp_path)["run_id"] == "r1"
+
+    site[A + "privacy"] = 403
+    assert sync_project(root=tmp_path, run_id="r2b")["status"] == "partial"
     assert lock(tmp_path)["run_id"] == "r1"
 
     # As in a crawl, a page the site removed is a skip, not a failure.

@@ -2050,6 +2050,12 @@ def run_outdated_cli(argv: list[str] | None = None) -> int:
     return 1 if any(item["status"] in attention for item in payload["sources"]) else 0
 
 
+def _is_refusal(skip: dict[str, Any]) -> bool:
+    """True for a 4xx that does not say the page is gone; 404 and 410 mean it was removed."""
+    status_code = _safe_int(skip.get("status_code"))
+    return 400 <= status_code < 500 and status_code not in (404, 410)
+
+
 def _sync_project_locked(
     *,
     project_root: Path,
@@ -2084,6 +2090,7 @@ def _sync_project_locked(
     ensure_project_index(project_root, config)
     locked_run_id = (_read_context_lock(paths.context_lock) or {}).get("run_id")
     locked_records = _read_run_records_for_lock(project_root, locked_run_id)
+    locked_urls = {str(record.get("url") or "") for record in locked_records}
     _cleanup_stale_fetch_dirs(paths)
     _reconcile_locked_run(project_root, config)
     current_run_id = _safe_run_id(run_id or _new_run_id())
@@ -2167,6 +2174,17 @@ def _sync_project_locked(
                         "type": "source_sync_failed",
                     }
                 ]
+        refused = [skip for skip in source_skips if skip["url"] in locked_urls and _is_refusal(skip)]
+        if refused and not any(e.get("type") == "source_sync_failed" for e in source_errors):
+            # The site still has the page but would not serve it, so it must not leave the lock.
+            source_skips = [skip for skip in source_skips if skip not in refused]
+            source_errors = [
+                *source_errors,
+                *(
+                    {**skip, "type": "fetch_failed", "error": f"HTTP {skip['status_code']}"}
+                    for skip in refused
+                ),
+            ]
         errors.extend(source_errors)
         skip_entries.extend(source_skips)
         stats = result["stats"]
@@ -2207,7 +2225,7 @@ def _sync_project_locked(
     # the latest run (so diffs still work) but never reported, or exited, as green.
     status = ("partial" if errors else "success") if records or not errors else "failed"
     failed_urls = {str(error.get("url") or "") for error in errors}
-    loses_locked_page = any(str(record.get("url") or "") in failed_urls for record in locked_records)
+    loses_locked_page = bool(locked_urls & failed_urls)
     return _finalize_project_run(
         project_root=project_root,
         config=config,
@@ -2849,6 +2867,7 @@ async def _sync_source(
                             "url": url,
                             "reason": _skip_reason_value(ctx.skip_code or ctx.skip_reason),
                             "type": "fetch_skipped",
+                            "status_code": ctx.status_code,
                         }
                     )
         else:
@@ -2883,6 +2902,7 @@ async def _sync_source(
                             "url": str(getattr(event, "url", "") or ""),
                             "reason": _skip_reason_value(skip_reason),
                             "type": "fetch_skipped",
+                            "status_code": getattr(event, "status_code", None),
                         }
                     )
     records_path = output_dir / "documents.ndjson"
@@ -3077,7 +3097,7 @@ def _sync_typed_project_source(
         # Same split as a crawl: refused or missing pages are skips, the rest failed.
         if failure.get("blocked") or 400 <= _safe_int(status_code) < 500:
             reason = str(failure.get("code")) if failure.get("blocked") else SkipReason.HTTP_ERROR.value
-            skips.append({**entry, "reason": reason, "type": "fetch_skipped"})
+            skips.append({**entry, "reason": reason, "type": "fetch_skipped", "status_code": status_code})
             continue
         errors.append(
             {
