@@ -2063,6 +2063,8 @@ def _sync_project_locked(
     _validate_fetch_backends_ready(config, selected)
     paths = ensure_project_dirs(project_root)
     ensure_project_index(project_root, config)
+    locked_run_id = (_read_context_lock(paths.context_lock) or {}).get("run_id")
+    locked_records = _read_run_records_for_lock(project_root, locked_run_id)
     _cleanup_stale_fetch_dirs(paths)
     _reconcile_locked_run(project_root, config)
     current_run_id = _safe_run_id(run_id or _new_run_id())
@@ -2131,6 +2133,21 @@ def _sync_project_locked(
         records.extend(source_records)
         source_errors = result["errors"]
         source_skips = [*result["skips"], *language_skips]
+        if not result["records"] and source_skips and not source_errors:
+            # Skips are not errors, but a site that refused every page, or a source
+            # whose locked pages are all gone, did not sync.
+            reasons = sorted({str(skip.get("reason")) for skip in source_skips})
+            if SkipReason.HTTP_ERROR.value in reasons or any(
+                _record_source_name(record) == source.name for record in locked_records
+            ):
+                source_errors = [
+                    {
+                        "source_name": source.name,
+                        "url": source.url,
+                        "error": f"No pages kept; {len(source_skips)} skipped ({', '.join(reasons)})",
+                        "type": "source_sync_failed",
+                    }
+                ]
         errors.extend(source_errors)
         skip_entries.extend(source_skips)
         stats = result["stats"]
@@ -2170,6 +2187,8 @@ def _sync_project_locked(
     # "partial": some documents landed but a page or source failed. It is kept as
     # the latest run (so diffs still work) but never reported, or exited, as green.
     status = ("partial" if errors else "success") if records or not errors else "failed"
+    failed_urls = {str(error.get("url") or "") for error in errors}
+    loses_locked_page = any(str(record.get("url") or "") in failed_urls for record in locked_records)
     return _finalize_project_run(
         project_root=project_root,
         config=config,
@@ -2184,8 +2203,9 @@ def _sync_project_locked(
         fetch_stats=fetch_stats,
         update_discovery=update_discovery,
         pin_lock=(carry_forward or selection is None)
+        and not loses_locked_page
         and not any(e.get("type") == "source_sync_failed" for e in errors),
-        pending_config=pending_config,
+        pending_config=None if loses_locked_page else pending_config,
         vectors=vectors,
     )
 
@@ -3300,8 +3320,8 @@ def _finalize_project_run(
     # immediately before the lock so a failed sync leaves both untouched.
     if usable and pending_config is not None:
         save_project_config(project_root, pending_config)
-    # Only a successful, complete run may move the lock; dry, failed, scoped and
-    # source-dropping runs keep the previous pin so it never loses pinned evidence.
+    # Dry, failed and scoped runs, and runs that could not refetch a source or a
+    # locked page, keep the previous pin so it never loses pinned evidence.
     # A crash after this point is reconciled by ``_reconcile_locked_run``.
     query_config = config.query or ProjectQueryConfig()
     want_vectors = status != "dry_run" and (vectors or query_config.vectors)
