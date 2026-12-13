@@ -247,3 +247,20 @@ def test_hold_waiting_for_gc_is_refused_when_gc_deleted_the_run(
         sweep.join(30)
     assert "run_1" not in _run_dirs(root)
     assert gc_module.load_holds(project_paths(root)) == {}
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        {"run_1": {"reason": "matter 42"}},
+        {"holds": ["run_1"]},
+        {"holds": {"run_1": "matter 42"}},
+        ["run_1"],
+    ],
+)
+def test_gc_refuses_a_holds_file_with_the_wrong_shape(project, content: Any) -> None:
+    root, _digests = project
+    (_state(root) / "holds.json").write_text(json.dumps(content), encoding="utf-8")
+    with pytest.raises(GCError, match="holds.json"):
+        collect_garbage(root, keep=1, dry_run=False)
+    assert "run_1" in _run_dirs(root)

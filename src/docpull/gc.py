@@ -220,7 +220,9 @@ def load_holds(paths: ProjectPaths) -> dict[str, dict[str, Any]]:
         # Fail closed: an unreadable holds file must not let gc delete held runs.
         raise GCError(f"Cannot read {path}: {err}; fix or remove it before running gc") from err
     holds = data.get("holds") if isinstance(data, dict) else None
-    return {str(k): v for k, v in holds.items() if isinstance(v, dict)} if isinstance(holds, dict) else {}
+    if not isinstance(holds, dict) or not all(isinstance(hold, dict) for hold in holds.values()):
+        raise GCError(f'{path} must look like {{"holds": {{"RUN_ID": {{...}}}}}}; fix or remove it')
+    return holds
 
 
 def _write_holds(paths: ProjectPaths, holds: dict[str, dict[str, Any]]) -> None:
