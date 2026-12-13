@@ -1594,6 +1594,9 @@ def remove_sources(
     run_payload: dict[str, Any] | None = None
     with file_lock(ensure_project_dirs(project_root).state / _SYNC_LOCK_FILENAME):
         lock = _read_context_lock(paths.context_lock)
+        if lock and lock.get("run_id"):
+            # Refuse before docpull.yaml changes when the remaining sources cannot be carried.
+            _carried_source_records(project_root, updated, [])
         save_project_config(project_root, updated)
         ensure_project_index(project_root, updated)
         if lock and lock.get("run_id"):
@@ -4036,6 +4039,11 @@ def _carried_source_records(
     locked_run_id = lock.get("run_id") if lock else None
     if not locked_run_id:
         raise ProjectError("No locked run to carry sources from. Run `docpull sync` first.")
+    if not (project_paths(project_root).runs / str(locked_run_id) / "documents.jsonl").is_file():
+        raise ProjectError(
+            f"Locked run {locked_run_id} is not on this machine, so the other sources' pages cannot be "
+            "kept. Restore it with `docpull install --frozen` or run `docpull sync`."
+        )
     previous = _read_run_records_for_lock(project_root, str(locked_run_id))
     carried_names = {source.name for source in carried}
     records = [record for record in previous if _record_source_name(record) in carried_names]
