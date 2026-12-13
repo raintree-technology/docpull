@@ -68,7 +68,8 @@ def collect_garbage(
 ) -> dict[str, Any]:
     """Plan, and unless ``dry_run``, delete unreferenced runs, archives, and indexes.
 
-    The newest ``keep`` runs are kept, plus every protected run. With
+    The newest ``keep`` runs are kept, plus every protected run. Failed and dry
+    runs have no documents and do not count toward ``keep``. With
     ``older_than_days`` a run must also be older than that many days to go.
     ``bytes_freed`` is what was freed, or in a dry run what would be.
     """
@@ -97,7 +98,8 @@ def _collect(
     runs = _list_runs(paths, state)
     protected = _protected_runs(project_root, paths)
     newest = [run_id for run_id, _ in sorted(runs.items(), key=lambda item: (-item[1], item[0]))]
-    retained = set(newest[:keep]) | (set(protected) & set(runs))
+    counted = [run_id for run_id in newest if not _has_no_documents(paths.runs / run_id)]
+    retained = set(counted[:keep]) | (set(protected) & set(runs))
     cutoff = None if older_than_days is None else time.time() - older_than_days * 86400
     doomed = sorted(
         run_id for run_id in runs if run_id not in retained and (cutoff is None or runs[run_id] < cutoff)
@@ -151,12 +153,21 @@ def _list_runs(paths: ProjectPaths, state: Path) -> dict[str, float]:
     return result
 
 
-def _run_time(run_dir: Path) -> float:
+def _run_payload(run_dir: Path) -> dict[str, Any]:
     try:
         payload = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        payload = None
-    if isinstance(payload, dict):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _has_no_documents(run_dir: Path) -> bool:
+    return _run_payload(run_dir).get("status") in {"failed", "dry_run"}
+
+
+def _run_time(run_dir: Path) -> float:
+    payload = _run_payload(run_dir)
+    if payload:
         for key in ("finished_at", "generated_at", "started_at"):
             value = payload.get(key)
             if isinstance(value, str):

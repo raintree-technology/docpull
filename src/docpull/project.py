@@ -1154,6 +1154,9 @@ def run_watch_cli(argv: list[str] | None = None) -> int:
     except (ProjectError, PackToolError) as err:
         console.print("[red]Project watch error:[/red] " + escape(str(err)))
         return 1
+    if payload["export"] is None:
+        console.print(f"[red]Watch run:[/red] {payload['run_id']} sync failed; nothing exported")
+        return 1
     console.print(
         f"[green]Watch run:[/green] {payload['run_id']} "
         f"changed={payload['changed']} export={payload['export']['output_dir']}"
@@ -2709,18 +2712,20 @@ def watch_project(
     while True:
         before = _latest_run_id(project_root)
         sync_payload = sync_project(root=project_root)
+        # A failed sync has no documents: diffing it would report every page removed.
+        usable = sync_payload["status"] in {"success", "partial"}
         diff_payload: dict[str, Any] | None = None
-        if before:
+        if before and usable:
             diff_payload = diff_project(
                 from_run_id=before,
                 to_run_id=sync_payload["run_id"],
                 semantic="off",
                 root=project_root,
             )
-        export_payload = export_context_pack(
-            target=export_target,
-            run_id=sync_payload["run_id"],
-            root=project_root,
+        export_payload = (
+            export_context_pack(target=export_target, run_id=sync_payload["run_id"], root=project_root)
+            if usable
+            else None
         )
         changed = 0
         if diff_payload:
@@ -5588,14 +5593,17 @@ def _resolve_diff_run_ids(
     return runs[-2], runs[-1]
 
 
-def _run_ids(project_root: Path) -> list[str]:
+def _run_ids(project_root: Path, *, include: str | None = None) -> list[str]:
+    """Runs that have documents, oldest first, plus ``include`` whatever its status."""
     paths = project_paths(project_root)
     if not paths.index.exists():
         return []
     conn = _connect_index(paths.index)
     try:
         rows = conn.execute(
-            "SELECT run_id FROM runs WHERE status != 'dry_run' ORDER BY started_at, run_id"
+            "SELECT run_id FROM runs WHERE status IN ('success', 'partial') OR run_id = ? "
+            "ORDER BY started_at, run_id",
+            (include,),
         ).fetchall()
     finally:
         conn.close()
@@ -5613,7 +5621,7 @@ def _latest_run_id(project_root: Path) -> str | None:
 
 
 def _previous_run_id(project_root: Path, run_id: str) -> str | None:
-    runs = _run_ids(project_root)
+    runs = _run_ids(project_root, include=run_id)
     if run_id not in runs:
         return None
     index = runs.index(run_id)
