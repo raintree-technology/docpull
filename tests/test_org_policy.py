@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
 
 from docpull.context_ci import run_context_ci
 from docpull.project import add_source, init_project, sync_project
+from tests.offline_site import edit_config, install_site, make_project, page
 from tests.test_project_lifecycle import _install_site
 
 
@@ -71,3 +73,45 @@ def test_budget_above_policy_fails(project: Path) -> None:
     gate = _gates(project, cli_thresholds={"policy": str(policy)})["org_policy"]
     assert gate["status"] == "fail"
     assert gate["details"]["violations"][-1]["rule"] == "budget_above_policy"
+
+
+@pytest.fixture
+def denied_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, dict[str, Any]]:
+    """A lock that pins one page from a domain the policy denies."""
+    site = install_site(monkeypatch)
+    a, b = "https://a.example.com/", "https://b.example.com/"
+    site.update({a: page("index <a href='/privacy'>Privacy</a>"), a + "privacy": page("privacy policy")})
+    site[b] = page("beta docs", "B")
+    make_project(tmp_path, b=b)
+    add_source(a, name="a", source_type="policy", root=tmp_path)
+    (tmp_path / "policy.yml").write_text("schema_version: 1\ndenied_domains: [a.example.com]\n")
+    edit_config(tmp_path, lambda config: config.update(ci={"policy": "policy.yml"}))
+    sync_project(root=tmp_path, run_id="full")
+    return tmp_path, site
+
+
+def test_policy_gate_checks_the_locked_run_after_a_scoped_sync(
+    denied_lock: tuple[Path, dict[str, Any]],
+) -> None:
+    root, _ = denied_lock
+    sync_project(root=root, run_id="scoped", source_name="b")
+    gate = _gates(root)["org_policy"]
+    assert gate["status"] == "fail"
+    assert "in 2 locked pages" in gate["message"]
+
+
+def test_policy_gate_fails_when_the_locked_pages_are_missing(
+    denied_lock: tuple[Path, dict[str, Any]],
+) -> None:
+    root, _ = denied_lock
+    sync_project(root=root, run_id="scoped", source_name="b")
+    (root / ".docpull/runs/full/documents.jsonl").unlink()
+    assert _gates(root)["org_policy"]["status"] == "fail"
+
+
+def test_ci_sync_that_loses_a_source_fails(denied_lock: tuple[Path, dict[str, Any]]) -> None:
+    root, site = denied_lock
+    site.update({url: 503 for url in site if "a.example" in url})
+    gates = _gates(root, sync=True)
+    assert gates["org_policy"]["status"] == "fail"
+    assert gates["project_sync"]["status"] == "fail"
