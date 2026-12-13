@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 
+from ...accounting import current_spend
 from ...fetch_backends import FetchBackendError, fetch_page, page_cost
 from ...models.events import EventType, FetchEvent
 from ..base import EventEmitter, PageContext
@@ -15,7 +16,8 @@ class BackendFetchStep:
     """Replaces ``FetchStep`` for sources with ``fetch_backend`` set.
 
     Runs after ``ValidateStep``, so URL validation and robots.txt are checked
-    locally before any vendor call. Spend is metered per page against the budget.
+    locally before any vendor call. Spend is metered per page against the budget,
+    which all sources of a project run share.
     """
 
     name = "fetch"
@@ -23,14 +25,14 @@ class BackendFetchStep:
     def __init__(self, *, backend: str, budget_usd: float | None) -> None:
         self.backend = backend
         self.budget_usd = budget_usd
-        self.spent_usd = 0.0
+        self.spend = current_spend()
         self.pages = 0
 
     async def execute(self, ctx: PageContext, emit: EventEmitter | None = None) -> PageContext:
         if ctx.should_skip or ctx.error:
             return ctx
         cost = page_cost(self.backend)
-        if cost and (self.budget_usd is None or self.spent_usd + cost > self.budget_usd + 1e-9):
+        if cost and (self.budget_usd is None or self.spend.usd + cost > self.budget_usd + 1e-9):
             ctx.mark_failed(f"budget_exhausted: {self.backend} would exceed ${self.budget_usd}")
             if emit:
                 emit(FetchEvent(type=EventType.FETCH_FAILED, url=ctx.url, error=ctx.error))
@@ -44,7 +46,7 @@ class BackendFetchStep:
             if emit:
                 emit(FetchEvent(type=EventType.FETCH_FAILED, url=ctx.url, error=ctx.error))
             return ctx
-        self.spent_usd = round(self.spent_usd + cost, 6)
+        self.spend.add(cost)
         self.pages += 1
         ctx.status_code = 200
         ctx.metadata["fetch_backend"] = {"name": self.backend, "estimated_cost_usd": cost}

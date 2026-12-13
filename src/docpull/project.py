@@ -36,7 +36,7 @@ from ._fileutil import atomic_write_text, file_lock
 from ._jsonutil import dict_value as _dict_value
 from ._jsonutil import read_json, write_json
 from ._jsonutil import stable_id as _stable_id
-from .accounting import RunAccounting
+from .accounting import RunAccounting, shared_spend
 from .context_aliases import context_alias_for_url, get_context_alias, list_context_aliases
 from .conversion.chunking import TokenCounter, chunk_markdown
 from .exports import export_pack
@@ -1547,7 +1547,7 @@ def sync_project(
     paths = ensure_project_dirs(project_root)
     # One sync per project at a time: runs, the lockfile, latest-run and the index
     # are written as a set and must not interleave across processes.
-    with file_lock(paths.state / _SYNC_LOCK_FILENAME):
+    with file_lock(paths.state / _SYNC_LOCK_FILENAME), shared_spend():
         return _sync_project_locked(
             project_root=project_root,
             source_name=source_name,
@@ -1731,7 +1731,7 @@ def outdated_project(
         )
         locked_rows_by_source.setdefault(_record_source_name(record), []).append(record)
     entries: list[dict[str, Any]] = []
-    with tempfile.TemporaryDirectory(prefix="outdated-", dir=paths.state) as scratch:
+    with tempfile.TemporaryDirectory(prefix="outdated-", dir=paths.state) as scratch, shared_spend():
         for source in selected:
             locked = locked_by_source.get(source.name, {})
             locked_rows = locked_rows_by_source.get(source.name, [])
