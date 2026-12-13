@@ -125,3 +125,46 @@ def test_fresh_clone_without_the_locked_run_is_refused(
         else:
             project_module.remove_sources(["a"], root=tmp_path)
     assert (lock(tmp_path), (tmp_path / "docpull.yaml").read_text()) == before
+
+
+def _policy_site(site: dict[str, Any]) -> None:
+    site[A] = page("index <a href='/privacy'>Privacy</a> <a href='/terms'>Terms</a>")
+    site.update({A + "privacy": page("privacy policy"), A + "terms": page("terms of service")})
+
+
+def _typed_project(root: Path, kind: str) -> None:
+    make_project(root)
+    project_module.add_source(A, name="s", source_type=kind, root=root)
+
+
+def test_typed_source_that_loses_one_page_is_partial_and_keeps_lock(
+    tmp_path: Path, site: dict[str, Any]
+) -> None:
+    _policy_site(site)
+    _typed_project(tmp_path, "policy")
+    assert sync_project(root=tmp_path, run_id="r1")["status"] == "success"
+
+    site[A + "privacy"] = 503
+    run = sync_project(root=tmp_path, run_id="r2")
+    assert (run["status"], run["complete"], run["summary"]["failed_count"]) == ("partial", False, 1)
+    assert lock(tmp_path)["run_id"] == "r1"
+
+    # As in a crawl, a page the site removed is a skip, not a failure.
+    site[A + "privacy"] = 404
+    run = sync_project(root=tmp_path, run_id="r3")
+    assert (run["status"], run["summary"]["skipped_count"]) == ("success", 1)
+    assert lock(tmp_path)["run_id"] == "r3"
+
+
+@pytest.mark.parametrize("kind", ["policy", "brand", "product", "relationship"])
+@pytest.mark.parametrize("outage", [503, 403])
+def test_typed_source_with_the_site_down_fails(
+    tmp_path: Path, site: dict[str, Any], kind: str, outage: int
+) -> None:
+    _policy_site(site)
+    _typed_project(tmp_path, kind)
+    sync_project(root=tmp_path, run_id="r1")
+    site.update(dict.fromkeys(site, outage))
+    run = sync_project(root=tmp_path, run_id="r2")
+    assert (run["status"], run["complete"]) == ("failed", False)
+    assert lock(tmp_path)["run_id"] == "r1"

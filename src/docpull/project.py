@@ -2900,6 +2900,7 @@ def _sync_typed_project_source(
     max_items = config.crawl.max_pages or 50
     cache_dir = project_paths(project_root).cache / source.name / "typed"
     source_spec = source.url
+    pack: dict[str, Any] = {}  # result of the builders that report lost pages instead of raising
 
     if source.type == "openapi":
         from .context_packs.openapi import build_openapi_pack
@@ -2995,7 +2996,7 @@ def _sync_typed_project_source(
     elif source.type == "brand":
         from .context_packs.brand import build_brand_pack
 
-        build_brand_pack(
+        pack = build_brand_pack(
             source_spec,
             output_dir=output_dir,
             download_assets=False,
@@ -3004,7 +3005,7 @@ def _sync_typed_project_source(
     elif source.type == "product":
         from .context_packs.product import build_product_pack
 
-        build_product_pack(
+        pack = build_product_pack(
             source_spec,
             mode="site",
             output_dir=output_dir,
@@ -3013,7 +3014,7 @@ def _sync_typed_project_source(
     elif source.type == "styleguide":
         from .context_packs.styleguide import build_styleguide_pack
 
-        build_styleguide_pack(
+        pack = build_styleguide_pack(
             source_spec,
             output_dir=output_dir,
             render=False,
@@ -3021,7 +3022,7 @@ def _sync_typed_project_source(
     elif source.type == "visual":
         from .context_packs.visuals import build_image_pack
 
-        build_image_pack(
+        pack = build_image_pack(
             source_spec,
             output_dir=output_dir,
             download_assets=False,
@@ -3030,7 +3031,7 @@ def _sync_typed_project_source(
     elif source.type == "policy":
         from .context_packs.policy_pack import build_policy_pack
 
-        build_policy_pack(
+        pack = build_policy_pack(
             source_spec,
             output_dir=output_dir,
             max_pages=min(max_items, 16),
@@ -3038,7 +3039,7 @@ def _sync_typed_project_source(
     elif source.type == "relationship":
         from .context_packs.relationship import build_relationship_pack
 
-        build_relationship_pack(
+        pack = build_relationship_pack(
             [{"name": source.name, "url": source_spec}],
             output_dir=output_dir,
             max_pages_per_source=min(max_items, 8),
@@ -3049,18 +3050,36 @@ def _sync_typed_project_source(
     records_path = output_dir / "documents.ndjson"
     records = _read_jsonl(records_path) if records_path.exists() else []
     normalized = [_normalize_project_record(record, source) for record in records]
+    errors: list[dict[str, Any]] = []
+    skips: list[dict[str, Any]] = []
+    for failure in pack.get("errors") or []:
+        entry = {"source_name": source.name, "url": str(failure.get("url") or source.url)}
+        status_code = failure.get("http_status")
+        # Same split as a crawl: refused or missing pages are skips, the rest failed.
+        if failure.get("blocked") or 400 <= _safe_int(status_code) < 500:
+            reason = str(failure.get("code")) if failure.get("blocked") else SkipReason.HTTP_ERROR.value
+            skips.append({**entry, "reason": reason, "type": "fetch_skipped"})
+            continue
+        errors.append(
+            {
+                **entry,
+                "error": str(failure.get("error") or "fetch failed"),
+                "type": "fetch_failed",
+                **({"status_code": status_code} if status_code else {}),
+            }
+        )
     accounting_payload = _read_json(output_dir / "run.accounting.json", default={})
     stats = {
         "pages_fetched": len(normalized),
-        "pages_failed": 0,
-        "pages_skipped": 0,
+        "pages_failed": len(errors),
+        "pages_skipped": len(skips),
         "robots_blocked": 0,
         "http_request_count": _safe_int(accounting_payload.get("http_request_count")),
     }
     return {
         "records": normalized,
-        "errors": [],
-        "skips": [],
+        "errors": errors,
+        "skips": skips,
         "stats": stats,
     }
 
