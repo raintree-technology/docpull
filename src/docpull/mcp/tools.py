@@ -1032,20 +1032,23 @@ def _read_user_sources_raw(path: Path) -> dict[str, dict[str, Any]]:
     """Load the user sources.yaml as raw dicts (not SourceConfig).
 
     We need the raw dicts because we round-trip the file on every write,
-    and ``load_user_sources`` lossily coerces to SourceConfig.
+    and ``load_user_sources`` lossily coerces to SourceConfig. For the same
+    reason this raises ``ValueError`` on anything the write would drop.
     """
     if not path.exists():
         return {}
     try:
         raw = yaml.safe_load(path.read_text()) or {}
     except yaml.YAMLError as err:
-        logger.warning("user sources.yaml is malformed; treating as empty: %s", err)
-        return {}
-    entries = raw.get("sources") or {}
+        raise ValueError(f"{path} is not valid YAML; fix it first: {err}") from err
+    entries = (raw.get("sources") or {}) if isinstance(raw, dict) else None
+    if not isinstance(entries, dict):
+        raise ValueError(f"{path} must map 'sources' to named entries; fix it first")
     out: dict[str, dict[str, Any]] = {}
     for name, cfg in entries.items():
-        if isinstance(cfg, dict) and isinstance(cfg.get("url"), str):
-            out[str(name)] = dict(cfg)
+        if not isinstance(cfg, dict) or not isinstance(cfg.get("url"), str):
+            raise ValueError(f"{path} has no url for source '{name}'; fix it first")
+        out[str(name)] = dict(cfg)
     return out
 
 
@@ -1089,7 +1092,10 @@ def add_source(
         )
 
     path = _user_sources_path(config_dir)
-    existing = _read_user_sources_raw(path)
+    try:
+        existing = _read_user_sources_raw(path)
+    except ValueError as err:
+        return ToolResult(str(err), is_error=True)
     replaced = name in existing
 
     entry: dict[str, Any] = {"url": url}
@@ -1143,7 +1149,10 @@ def remove_source(
         )
 
     path = _user_sources_path(config_dir)
-    existing = _read_user_sources_raw(path)
+    try:
+        existing = _read_user_sources_raw(path)
+    except ValueError as err:
+        return ToolResult(str(err), is_error=True)
     removed = name in existing
     if removed:
         del existing[name]
