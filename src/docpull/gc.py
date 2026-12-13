@@ -237,9 +237,10 @@ def add_hold(run_id: str, *, reason: str, root: Path | None = None) -> dict[str,
     if not _RUN_ID_RE.fullmatch(run_id):
         raise GCError(f"Invalid run id: {run_id!r}")
     paths = project_paths(find_project_root(root or Path.cwd()))
-    if not (paths.runs / run_id).is_dir():
-        raise GCError(f"No run {run_id} in {paths.runs}")
     with file_lock(paths.state / _SYNC_LOCK_FILENAME):
+        # Checked under the lock: a gc that held it may just have deleted the run.
+        if not (paths.runs / run_id).is_dir():
+            raise GCError(f"No run {run_id} in {paths.runs}")
         holds = load_holds(paths)
         hold = {
             "reason": reason.strip() or "unspecified",
