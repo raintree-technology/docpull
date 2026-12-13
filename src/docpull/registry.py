@@ -36,6 +36,7 @@ from .project import (
     CRAWL_SOURCE_TYPES,
     ProjectError,
     ProjectSource,
+    _config_edit_lock,
     _read_context_lock,
     _read_jsonl,
     _run_dir_for_id,
@@ -354,16 +355,21 @@ def install_recipe(recipe: Recipe, root: Path | None = None) -> dict[str, Any]:
     """Add a recipe's sources, sync them, and return the verification report."""
     try:
         project_root = find_project_root(root or Path.cwd())
-        config = load_project_config(project_root)
         sources = [source.project_source() for source in recipe.sources]
+        with _config_edit_lock(project_root):
+            config = load_project_config(project_root)
+            names = {source.name for source in config.sources}
+            urls = {source.url for source in config.sources}
+            clashes = [s.name for s in sources if s.name in names or s.url in urls]
+            if clashes:
+                raise RegistryError(
+                    f"Project already has sources named or located like: {', '.join(clashes)}"
+                )
+            save_project_config(
+                project_root, config.model_copy(update={"sources": [*config.sources, *sources]})
+            )
     except (ProjectError, ValidationError) as err:
         raise RegistryError(str(err)) from err
-    names = {source.name for source in config.sources}
-    urls = {source.url for source in config.sources}
-    clashes = [s.name for s in sources if s.name in names or s.url in urls]
-    if clashes:
-        raise RegistryError(f"Project already has sources named or located like: {', '.join(clashes)}")
-    save_project_config(project_root, config.model_copy(update={"sources": [*config.sources, *sources]}))
     target = _recipe_path(project_root, recipe.name, recipe.version)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(recipe.canonical())

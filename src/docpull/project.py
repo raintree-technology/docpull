@@ -1247,21 +1247,33 @@ def add_source(
         raise ProjectError(f"Invalid source: {err}") from err
     if discover and source.type in TYPED_PROJECT_SOURCE_TYPES:
         raise ProjectError("Typed project sources do not support discovery; sync reads the source directly.")
+    updated = _with_new_source(config, source)
+    if discover:
+        updated = _refresh_project_discovery(project_root, updated, source_names=[source.name])
+        source = next(item for item in updated.sources if item.name == source.name)
+    with _config_edit_lock(project_root):
+        # Discovery can take minutes; add to what docpull.yaml holds now, not before it.
+        updated = _with_new_source(load_project_config(project_root), source)
+        save_project_config(project_root, updated)
+        ensure_project_index(project_root, updated)
+    return {
+        "schema_version": PROJECT_SCHEMA_VERSION,
+        "project": updated.name,
+        "source": source.model_dump(mode="json"),
+    }
+
+
+def _config_edit_lock(project_root: Path) -> contextlib.AbstractContextManager[None]:
+    """Hold from reading docpull.yaml to saving it. Sync holds the same lock; it does not nest."""
+    return file_lock(ensure_project_dirs(project_root).state / _SYNC_LOCK_FILENAME)
+
+
+def _with_new_source(config: ProjectConfig, source: ProjectSource) -> ProjectConfig:
     if any(existing.name == source.name for existing in config.sources):
         raise ProjectError(f"Source name already exists: {source.name}")
     if any(existing.url == source.url for existing in config.sources):
         raise ProjectError(f"Source URL already exists: {source.url}")
-    updated = config.model_copy(update={"sources": [*config.sources, source]})
-    if discover:
-        updated = _refresh_project_discovery(project_root, updated, source_names=[source.name])
-    save_project_config(project_root, updated)
-    ensure_project_index(project_root, updated)
-    final_source = next(item for item in updated.sources if item.name == source.name)
-    return {
-        "schema_version": PROJECT_SCHEMA_VERSION,
-        "project": updated.name,
-        "source": final_source.model_dump(mode="json"),
-    }
+    return config.model_copy(update={"sources": [*config.sources, source]})
 
 
 def add_sources(
@@ -1316,16 +1328,17 @@ def add_sources(
             max_content_age=max_content_age,
         )
         if spec["alias"] and (discover or bool(spec["discover"])):
-            config = load_project_config(project_root)
-            updated_sources = [
-                source.model_copy(update={"discover": True})
-                if source.name == payload["source"]["name"]
-                else source
-                for source in config.sources
-            ]
-            updated_config = config.model_copy(update={"sources": updated_sources})
-            save_project_config(project_root, updated_config)
-            ensure_project_index(project_root, updated_config)
+            with _config_edit_lock(project_root):
+                config = load_project_config(project_root)
+                updated_sources = [
+                    source.model_copy(update={"discover": True})
+                    if source.name == payload["source"]["name"]
+                    else source
+                    for source in config.sources
+                ]
+                updated_config = config.model_copy(update={"sources": updated_sources})
+                save_project_config(project_root, updated_config)
+                ensure_project_index(project_root, updated_config)
         source_payload = dict(payload["source"])
         if spec["alias"] and (discover or bool(spec["discover"])):
             source_payload["discover"] = True
@@ -1587,15 +1600,15 @@ def remove_sources(
     if not names:
         raise ProjectError("At least one source name is required")
     project_root = find_project_root(root or Path.cwd())
-    config = load_project_config(project_root)
-    removed = _selected_sources(config, names)
-    removed_names = {source.name for source in removed}
-    updated = config.model_copy(
-        update={"sources": [source for source in config.sources if source.name not in removed_names]}
-    )
     paths = project_paths(project_root)
     run_payload: dict[str, Any] | None = None
-    with file_lock(ensure_project_dirs(project_root).state / _SYNC_LOCK_FILENAME):
+    with _config_edit_lock(project_root):
+        config = load_project_config(project_root)
+        removed = _selected_sources(config, names)
+        removed_names = {source.name for source in removed}
+        updated = config.model_copy(
+            update={"sources": [source for source in config.sources if source.name not in removed_names]}
+        )
         lock = _read_context_lock(paths.context_lock)
         if lock and lock.get("run_id"):
             # Refuse before docpull.yaml changes when the remaining sources cannot be carried.
@@ -2758,23 +2771,24 @@ def _configure_watch_project(
     disable_discovery: bool,
 ) -> None:
     """Persist explicit watch bounds before the sync loop starts."""
-    config = load_project_config(project_root)
-    crawl_updates: dict[str, int] = {}
-    if max_pages is not None:
-        crawl_updates["max_pages"] = max_pages
-    if max_depth is not None:
-        crawl_updates["max_depth"] = max_depth
-    bounded_crawl = config.crawl.model_copy(update=crawl_updates)
-    sources = (
-        [source.model_copy(update={"discover": False}) for source in config.sources]
-        if disable_discovery
-        else config.sources
-    )
-    save_project_config(
-        project_root,
-        config.model_copy(update={"crawl": bounded_crawl, "sources": sources}),
-    )
-    ensure_project_index(project_root)
+    with _config_edit_lock(project_root):
+        config = load_project_config(project_root)
+        crawl_updates: dict[str, int] = {}
+        if max_pages is not None:
+            crawl_updates["max_pages"] = max_pages
+        if max_depth is not None:
+            crawl_updates["max_depth"] = max_depth
+        bounded_crawl = config.crawl.model_copy(update=crawl_updates)
+        sources = (
+            [source.model_copy(update={"discover": False}) for source in config.sources]
+            if disable_discovery
+            else config.sources
+        )
+        save_project_config(
+            project_root,
+            config.model_copy(update={"crawl": bounded_crawl, "sources": sources}),
+        )
+        ensure_project_index(project_root)
 
 
 async def _sync_source(
