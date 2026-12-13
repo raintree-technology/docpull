@@ -66,3 +66,39 @@ def test_page_that_was_never_locked_does_not_hold_the_lock_back(tmp_path: Path, 
     for run_id in ("r1", "r2"):
         assert sync_project(root=tmp_path, run_id=run_id)["status"] == "partial"
         assert lock(tmp_path)["run_id"] == run_id
+
+
+SITEMAP = A + "sitemap.xml"
+
+
+def _sitemap(*paths: int) -> str:
+    urls = "".join(f"<url><loc>{A}{path}</loc></url>" for path in paths)
+    return f'<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>'
+
+
+def _discovered(root: Path) -> set[str]:
+    return set(project_module.load_project_config(root).sources[0].discovered_urls)
+
+
+@pytest.mark.parametrize("outage", [503, 403, "<not xml"])
+def test_sitemap_outage_keeps_discovered_pages(
+    tmp_path: Path, site: dict[str, Any], outage: int | str
+) -> None:
+    site.update({A: page("index page without links"), SITEMAP: _sitemap(*range(1, 6))})
+    site.update({f"{A}{i}": page(f"unique page number {i} topic{i}", f"T{i}") for i in range(1, 7)})
+    make_project(tmp_path)
+    project_module.add_source(A, name="a", discover=True, root=tmp_path)
+    sync_project(root=tmp_path, run_id="r1")
+    pages = _discovered(tmp_path)
+    assert len(pages) == 5
+
+    site[SITEMAP] = outage
+    assert sync_project(root=tmp_path, run_id="r2")["status"] == "success"
+    assert pages <= _discovered(tmp_path)
+    assert lock(tmp_path)["run_id"] == "r2"
+    assert len(run_urls(tmp_path, "r2")) == 6
+
+    # A sitemap that can be read again still removes the pages it no longer lists.
+    site[SITEMAP] = _sitemap(1, 2, 3, 4, 6)
+    sync_project(root=tmp_path, run_id="r3")
+    assert _discovered(tmp_path) == {f"{A}{i}" for i in (1, 2, 3, 4, 6)}

@@ -3120,6 +3120,10 @@ async def _discover_source_urls(
             urls = await fetcher.discover()
         except Exception as err:  # noqa: BLE001
             raise ProjectError(f"Discovery failed for {source.name}: {err}") from err
+        if getattr(getattr(fetcher, "_discoverer", None), "sitemap_unreadable", False):
+            # A failed sitemap is not news that its pages were removed.
+            logger.warning("Sitemap for %s could not be read; keeping its known URLs", source.name)
+            urls = [*source.discovered_urls, *urls]
     return _unique_urls(urls)
 
 

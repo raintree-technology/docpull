@@ -72,6 +72,11 @@ class CompositeDiscoverer:
         # True only after a run whose URL list came whole from readable sitemaps.
         self.complete = False
 
+    @property
+    def sitemap_unreadable(self) -> bool:
+        """True when the last run's URL list may be short because a sitemap failed."""
+        return bool(getattr(self._sitemap, "unreadable", False))
+
     def signals(self) -> dict[str, bool | None]:
         """What the last run learned about the site's discovery files.
 
