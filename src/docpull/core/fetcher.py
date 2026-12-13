@@ -228,6 +228,11 @@ class Fetcher:
         self._output_was_used = False
         self._sitemap_lastmods: dict[str, str] = {}
 
+    def _rewrites_output_file(self) -> bool:
+        """True when the run starts a new output file, so skipping a saved page would drop it."""
+        output = self.config.output
+        return output.format == "json" or (output.format == "ndjson" and output.ndjson_filename != "-")
+
     def _run_fingerprint(self) -> dict[str, object]:
         return self.run_identity.fingerprint()
 
@@ -432,7 +437,7 @@ class Fetcher:
             self._fetch_step = FetchStep(
                 http_client=self._http_client,
                 cache_manager=self._cache_manager,
-                skip_unchanged=self.config.cache.skip_unchanged,
+                skip_unchanged=self.config.cache.skip_unchanged and not self._rewrites_output_file(),
                 allowed_remote_document_types=allowed_remote_document_types,
                 capture_raw=self.config.warc_output,
                 # Other formats rewrite one file per run, so a page skipped
@@ -803,6 +808,7 @@ class Fetcher:
             or not self.config.cache.resume
             or self._cache_manager is None
             or not self.config.url
+            or self._rewrites_output_file()
         ):
             return None
         pending = self._cache_manager.get_pending_urls(
