@@ -6,6 +6,8 @@ import sqlite3
 
 import pytest
 
+from docpull.models.document import DocumentRecord
+from docpull.pack_reader import load_pack
 from docpull.pipeline.base import PageContext
 from docpull.pipeline.steps.save_sqlite import SqliteSaveStep, search_sqlite_documents
 
@@ -82,3 +84,61 @@ def test_sqlite_search_missing_database_returns_empty_without_creating_file(tmp_
 
     assert hits == []
     assert not db_path.exists()
+
+
+async def _save(root, *pages):
+    step = SqliteSaveStep(root)
+    for url, body in pages:
+        ctx = PageContext(url=url, output_path=root / "page.md", markdown=body, title="Page")
+        await step.execute(ctx)
+        assert ctx.error is None
+    step.close()
+    return step.document_count
+
+
+@pytest.mark.asyncio
+async def test_database_with_unique_urls_stores_updated_pages_and_stays_readable(tmp_path):
+    """docpull 5.5.1 and earlier made ``url`` unique, which silently dropped changed pages."""
+    price, same = "https://example.com/price", "https://example.com/same"
+    conn = sqlite3.connect(tmp_path / "documents.db")
+    conn.execute(
+        "CREATE TABLE documents (id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT UNIQUE NOT NULL, "
+        "title TEXT, content TEXT, metadata TEXT, fetched_at TEXT)"
+    )
+    conn.executemany(
+        "INSERT INTO documents (url, title, content, metadata, fetched_at) VALUES (?, 'T', ?, '{}', ?)",
+        [(price, "PRICE IS 10", "2026-01-01T00:00:00"), (same, "SAME", "2026-01-01T00:00:00")],
+    )
+    conn.commit()
+    conn.close()
+
+    assert await _save(tmp_path, (price, "PRICE IS 99"), (same, "SAME")) == 1
+
+    records = [(r.url, r.content) for r in load_pack(tmp_path).documents]
+    assert sorted(records) == [(price, "PRICE IS 10"), (price, "PRICE IS 99"), (same, "SAME")]
+    assert [hit.url for hit in search_sqlite_documents(tmp_path / "documents.db", "99")] == [price]
+    # Reopening finds nothing left to convert.
+    assert await _save(tmp_path, (price, "PRICE IS 99"), (same, "SAME")) == 0
+
+
+@pytest.mark.asyncio
+async def test_failed_conversion_leaves_the_old_database_as_it_was(tmp_path, monkeypatch):
+    conn = sqlite3.connect(tmp_path / "documents.db")
+    conn.execute("CREATE TABLE documents (id INTEGER PRIMARY KEY, url TEXT UNIQUE NOT NULL, content TEXT)")
+    conn.execute("INSERT INTO documents (url, content) VALUES ('https://example.com/', 'KEPT')")
+    conn.commit()
+    conn.close()
+
+    def crash(**_kwargs):
+        raise sqlite3.OperationalError("disk full")
+
+    monkeypatch.setattr(DocumentRecord, "from_page", crash)
+    step = SqliteSaveStep(tmp_path)
+    for _page in range(2):
+        with pytest.raises(sqlite3.OperationalError):
+            step._ensure_db()
+    step.close()
+
+    conn = sqlite3.connect(tmp_path / "documents.db")
+    assert conn.execute("SELECT url, content FROM documents").fetchall() == [("https://example.com/", "KEPT")]
+    conn.close()

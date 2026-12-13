@@ -17,6 +17,34 @@ from ..manifest import CorpusManifest
 
 logger = logging.getLogger(__name__)
 
+_DOCUMENTS_TABLE = """
+CREATE TABLE IF NOT EXISTS documents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    schema_version INTEGER NOT NULL DEFAULT 3,
+    record_key TEXT UNIQUE,
+    document_id TEXT,
+    chunk_id TEXT,
+    chunk_index INTEGER,
+    chunk_heading TEXT,
+    token_count INTEGER,
+    url TEXT NOT NULL,
+    title TEXT,
+    content TEXT,
+    content_hash TEXT,
+    source_type TEXT,
+    content_type TEXT,
+    mime_type TEXT,
+    rendered_at TEXT,
+    route TEXT,
+    rights TEXT,
+    source_citation_id TEXT,
+    record_citation_id TEXT,
+    metadata TEXT,
+    extraction TEXT,
+    fetched_at TEXT
+)
+"""
+
 
 @dataclass(frozen=True)
 class SqliteSearchResult:
@@ -85,33 +113,7 @@ class SqliteSaveStep:
             self._base_dir.mkdir(parents=True, exist_ok=True)
             self._conn = sqlite3.connect(self._db_path)
 
-            self._conn.execute("""
-                CREATE TABLE IF NOT EXISTS documents (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    schema_version INTEGER NOT NULL DEFAULT 3,
-                    record_key TEXT UNIQUE,
-                    document_id TEXT,
-                    chunk_id TEXT,
-                    chunk_index INTEGER,
-                    chunk_heading TEXT,
-                    token_count INTEGER,
-                    url TEXT NOT NULL,
-                    title TEXT,
-                    content TEXT,
-                    content_hash TEXT,
-                    source_type TEXT,
-                    content_type TEXT,
-                    mime_type TEXT,
-                    rendered_at TEXT,
-                    route TEXT,
-                    rights TEXT,
-                    source_citation_id TEXT,
-                    record_citation_id TEXT,
-                    metadata TEXT,
-                    extraction TEXT,
-                    fetched_at TEXT
-                )
-            """)
+            self._conn.execute(_DOCUMENTS_TABLE)
             self._conn.execute("""
                 CREATE TABLE IF NOT EXISTS run_metadata (
                     key TEXT PRIMARY KEY,
@@ -141,6 +143,13 @@ class SqliteSaveStep:
                     "extraction": "TEXT",
                 },
             )
+            try:
+                self._drop_unique_url(self._conn)
+            except sqlite3.Error:
+                # Do not let later pages reach the old table, which would drop them silently.
+                self._conn.close()
+                self._conn = None
+                raise
             self._conn.execute("UPDATE documents SET document_id = record_key WHERE document_id IS NULL")
             self._conn.execute("UPDATE documents SET record_key = document_id WHERE record_key IS NULL")
             self._ensure_fts(self._conn)
@@ -166,6 +175,30 @@ class SqliteSaveStep:
         for name, definition in columns.items():
             if name not in existing:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
+
+    @staticmethod
+    def _drop_unique_url(conn: sqlite3.Connection) -> None:
+        """Rebuild a table from docpull 5.5.1 or earlier, whose UNIQUE url rejects updated pages."""
+        unique = [row[1] for row in conn.execute("PRAGMA index_list(documents)") if row[2]]
+        if not any([c[2] for c in conn.execute(f"PRAGMA index_info({name})")] == ["url"] for name in unique):
+            return
+        with conn:
+            conn.execute("BEGIN")
+            conn.execute("ALTER TABLE documents RENAME TO documents_old")
+            conn.execute(_DOCUMENTS_TABLE)
+            columns = ", ".join(row[1] for row in conn.execute("PRAGMA table_info(documents)"))
+            # Bandit B608 false positive: the names come from _DOCUMENTS_TABLE.
+            conn.execute(f"INSERT INTO documents ({columns}) SELECT {columns} FROM documents_old")  # nosec B608
+            conn.execute("DROP TABLE documents_old")
+            # Give old rows the key a new save of the same page would get, so it is not stored twice.
+            rows = conn.execute("SELECT id, url, content FROM documents WHERE record_key IS NULL").fetchall()
+            for row_id, url, content in rows:
+                record = DocumentRecord.from_page(url=url, content=content or "")
+                conn.execute(
+                    "UPDATE documents SET record_key = ?, document_id = ?, content_hash = ? WHERE id = ?",
+                    (record_key(record), record.document_id, record.content_hash, row_id),
+                )
+            conn.execute("DROP TABLE IF EXISTS documents_fts")  # rebuilt with the new keys
 
     @staticmethod
     def _ensure_fts(conn: sqlite3.Connection) -> None:
