@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import os
+import stat
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -43,12 +44,19 @@ def atomic_write_text(path: Path | str, text: str, *, encoding: str = "utf-8") -
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(tmp_name, target)
+        replace_keeping_mode(tmp_name, target)
     except BaseException:
         if tmp_name is not None:
             with contextlib.suppress(OSError):
                 os.unlink(tmp_name)
         raise
+
+
+def replace_keeping_mode(temporary: Path | str, target: Path) -> None:
+    """``os.replace`` that keeps the permissions of ``target``; temp files are owner-only."""
+    with contextlib.suppress(FileNotFoundError):
+        os.chmod(temporary, stat.S_IMODE(target.stat().st_mode))
+    os.replace(temporary, target)
 
 
 def _lock(handle: IO[Any]) -> None:

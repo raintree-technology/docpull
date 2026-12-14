@@ -32,7 +32,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator, model_v
 from rich.console import Console
 from rich.markup import escape
 
-from ._fileutil import atomic_write_text, file_lock
+from ._fileutil import atomic_write_text, file_lock, replace_keeping_mode
 from ._jsonutil import dict_value as _dict_value
 from ._jsonutil import read_json, write_json
 from ._jsonutil import stable_id as _stable_id
@@ -5799,7 +5799,7 @@ def _replace_atomically(path: Path, write: Callable[[Path], object]) -> None:
     temporary = Path(name)
     try:
         write(temporary)
-        os.replace(temporary, path)
+        replace_keeping_mode(temporary, path)
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise
