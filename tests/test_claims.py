@@ -351,3 +351,20 @@ def test_transcript_claims_keep_segment_time() -> None:
     )
     claims = extract_claims(_record(text, "https://talks.example/keynote.vtt#segment-3", kind="transcript"))
     assert claims and all(c["span"]["at"] == "00:01:05.000" for c in claims)
+
+
+@pytest.mark.parametrize("stored", ['{"extractor": {"version": 4}}\n', ""])
+def test_claims_of_an_older_extractor_are_extracted_again(tmp_path: Path, stored: str) -> None:
+    """An older extractor that found nothing left an empty file, which carries no version."""
+    from docpull.claims import run_claims
+
+    record = {
+        "document_id": "d",
+        "url": "https://a.example.com/pricing",
+        "title": "Pricing",
+        "content": "# Pricing\n\nThe Pro plan costs $20 per month.",
+        "content_hash": "h",
+    }
+    (tmp_path / "documents.jsonl").write_text(json.dumps(record) + "\n")
+    (tmp_path / "claims.jsonl").write_text(stored)
+    assert [claim["value"] for claim in run_claims(tmp_path)] == [20]

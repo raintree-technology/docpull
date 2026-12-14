@@ -951,7 +951,8 @@ def run_claims(run_dir: Any) -> list[dict[str, Any]]:
     path = run_dir / CLAIMS_FILENAME
     if path.exists():
         rows = [json.loads(line) for line in path.read_text(encoding="utf-8").split("\n") if line.strip()]
-        if all(row.get("extractor", {}).get("version") == EXTRACTOR_VERSION for row in rows):
+        # An empty file does not say which extractor found nothing.
+        if rows and all(row.get("extractor", {}).get("version") == EXTRACTOR_VERSION for row in rows):
             return rows
     documents = run_dir / "documents.jsonl"
     if not documents.exists():
