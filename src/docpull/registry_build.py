@@ -285,7 +285,7 @@ def claim_fingerprint(project_root: Path) -> dict[str, str]:
     if not runs:
         return {}
     fingerprint: dict[str, str] = {}
-    for line in runs[-1].read_text(encoding="utf-8").splitlines():
+    for line in runs[-1].read_text(encoding="utf-8").split("\n"):
         if line.strip():
             claim = json.loads(line)
             fingerprint[str(claim["claim_id"])] = str(claim["value_key"])

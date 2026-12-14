@@ -34,7 +34,7 @@ def _locked(root: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     records: list[dict[str, Any]] = []
     documents = paths.runs / str(run_id) / "documents.jsonl" if run_id else None
     if documents is not None and documents.exists():
-        for line in documents.read_text(encoding="utf-8").splitlines():
+        for line in documents.read_text(encoding="utf-8").split("\n"):
             if line.strip():
                 records.append(json.loads(line))
     return lock, records

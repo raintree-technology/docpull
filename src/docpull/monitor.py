@@ -579,7 +579,7 @@ def _change_fingerprint(dedupe_key: str, diff_payload: dict[str, Any], refreshed
         hashes: dict[str, str] = {}
         documents = refreshed_pack_dir / "documents.ndjson"
         if wanted and documents.exists():
-            for line in documents.read_text(encoding="utf-8").splitlines():
+            for line in documents.read_text(encoding="utf-8").split("\n"):
                 try:
                     record = json.loads(line)
                 except json.JSONDecodeError:
@@ -894,7 +894,7 @@ def _monitor_records_by_url(path: Path) -> dict[str, list[dict[str, Any]]]:
     records: dict[str, list[dict[str, Any]]] = {}
     if not path.exists():
         return records
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in path.read_text(encoding="utf-8").split("\n"):
         if not line.strip():
             continue
         try:

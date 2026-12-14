@@ -499,7 +499,7 @@ def _read_records(pack_dir: Path, *, issues: list[dict[str, Any]] | None = None)
         records_path = pack_dir / name
         if records_path.exists():
             records: list[dict[str, Any]] = []
-            for line in records_path.read_text(encoding="utf-8").splitlines():
+            for line in records_path.read_text(encoding="utf-8").split("\n"):
                 if line.strip():
                     item = json.loads(line)
                     if isinstance(item, dict):

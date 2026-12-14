@@ -295,7 +295,7 @@ def _clause_changes(baseline_pack: Path, current: list[dict[str, Any]]) -> list[
         raise ContextPackError(f"Baseline policy pack has no policy.clauses.ndjson: {baseline_pack}")
     previous = [
         value
-        for line in path.read_text(encoding="utf-8").splitlines()
+        for line in path.read_text(encoding="utf-8").split("\n")
         if line.strip() and isinstance((value := json.loads(line)), dict)
     ]
     old_by_id = {str(item.get("clause_id")): item for item in previous if item.get("clause_id")}

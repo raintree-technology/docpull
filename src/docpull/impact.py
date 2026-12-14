@@ -788,7 +788,7 @@ def _load_inputs(paths: list[Path], items: list[Any]) -> tuple[list[dict[str, An
             raise ImpactError(f"Cannot read {path}: {err}") from err
         try:
             values = (
-                [json.loads(line) for line in text.splitlines() if line.strip()]
+                [json.loads(line) for line in text.split("\n") if line.strip()]
                 if path.suffix in {".jsonl", ".ndjson"}
                 else [json.loads(text)]
             )
@@ -867,7 +867,7 @@ def _target_corpus(
 def _read_records(path: Path) -> list[dict[str, Any]]:
     if not path.is_file():
         raise ImpactError(f"Missing {path}")
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").split("\n") if line.strip()]
 
 
 def run_impact_cli(argv: list[str] | None = None) -> int:

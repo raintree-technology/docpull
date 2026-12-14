@@ -248,7 +248,7 @@ def _json_summary(path: Path) -> dict[str, Any]:
 def _ndjson_summary(path: Path) -> dict[str, Any]:
     rows: list[dict[str, Any]] = []
     row_count = 0
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in path.read_text(encoding="utf-8").split("\n"):
         if not line.strip():
             continue
         row_count += 1

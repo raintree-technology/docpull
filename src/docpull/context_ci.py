@@ -1119,7 +1119,7 @@ def _org_policy_gates(target: dict[str, Any], thresholds: CIThresholds) -> list[
     records = []
     if documents is not None and documents.exists():
         records = [
-            json.loads(line) for line in documents.read_text(encoding="utf-8").splitlines() if line.strip()
+            json.loads(line) for line in documents.read_text(encoding="utf-8").split("\n") if line.strip()
         ]
     if not records:
         return [

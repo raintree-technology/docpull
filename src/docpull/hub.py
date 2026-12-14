@@ -46,7 +46,7 @@ def project_summary(root: Path) -> dict[str, Any]:
     pages: dict[str, str] = {}
     documents = run_dir / "documents.jsonl"
     if lock.get("run_id") and documents.exists():
-        for line in documents.read_text(encoding="utf-8").splitlines():
+        for line in documents.read_text(encoding="utf-8").split("\n"):
             if line.strip():
                 record = json.loads(line)
                 if record.get("url"):
@@ -54,7 +54,7 @@ def project_summary(root: Path) -> dict[str, Any]:
     claims: dict[str, str] = {}
     claims_file = run_dir / "claims.jsonl"
     if lock.get("run_id") and claims_file.exists():
-        for line in claims_file.read_text(encoding="utf-8").splitlines():
+        for line in claims_file.read_text(encoding="utf-8").split("\n"):
             if line.strip():
                 claim = json.loads(line)
                 claims[str(claim["claim_id"])] = str(claim["value_key"])

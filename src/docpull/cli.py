@@ -143,7 +143,7 @@ def _output_dir_has_records(output_dir: Path) -> bool:
     ndjson_path = output_dir / "documents.ndjson"
     try:
         if ndjson_path.exists():
-            return any(line.strip() for line in ndjson_path.read_text(encoding="utf-8").splitlines())
+            return any(line.strip() for line in ndjson_path.read_text(encoding="utf-8").split("\n"))
     except OSError:
         return False
     return False

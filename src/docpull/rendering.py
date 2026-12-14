@@ -1066,7 +1066,7 @@ def _upsert_rendered_page_record(sidecar_path: Path, record: dict[str, Any]) -> 
     with _SIDECAR_LOCK:
         records: dict[str, str] = {}
         if sidecar_path.exists():
-            for line in sidecar_path.read_text(encoding="utf-8").splitlines():
+            for line in sidecar_path.read_text(encoding="utf-8").split("\n"):
                 if not line.strip():
                     continue
                 try:

@@ -1924,7 +1924,7 @@ def _intelligence_change_candidates(pack_dir: Path) -> list[dict[str, Any]]:
     if not path.exists():
         return []
     candidates: list[dict[str, Any]] = []
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in path.read_text(encoding="utf-8").split("\n"):
         if not line.strip():
             continue
         try:
