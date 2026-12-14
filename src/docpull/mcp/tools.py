@@ -19,6 +19,7 @@ import shutil
 import time
 import uuid
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -1043,10 +1044,13 @@ def _user_sources_path(config_dir: Path | None = None) -> Path:
 
 
 def _write_user_sources(path: Path, entries: dict[str, dict[str, Any]]) -> None:
-    """Atomic write of the user sources.yaml. Last writer wins — there is
-    no cross-process lock; that's fine for the single-process MCP server
-    but worth knowing if anyone else is editing the file by hand."""
+    """Atomic write of the user sources.yaml. Hold ``_user_sources_lock`` from
+    the read on: every MCP client runs its own server against this file."""
     atomic_write_text(path, yaml.safe_dump({"sources": entries}, sort_keys=True))
+
+
+def _user_sources_lock(path: Path) -> AbstractContextManager[None]:
+    return file_lock(path.with_name(f".{path.name}.lock"))
 
 
 def _read_user_sources_raw(path: Path) -> dict[str, dict[str, Any]]:
@@ -1112,13 +1116,6 @@ def add_source(
             is_error=True,
         )
 
-    path = _user_sources_path(config_dir)
-    try:
-        existing = _read_user_sources_raw(path)
-    except ValueError as err:
-        return ToolResult(str(err), is_error=True)
-    replaced = name in existing
-
     entry: dict[str, Any] = {"url": url}
     if description is not None:
         entry["description"] = description
@@ -1127,8 +1124,15 @@ def add_source(
     if max_pages is not None:
         entry["max_pages"] = max_pages
 
-    existing[name] = entry
-    _write_user_sources(path, existing)
+    path = _user_sources_path(config_dir)
+    with _user_sources_lock(path):
+        try:
+            existing = _read_user_sources_raw(path)
+        except ValueError as err:
+            return ToolResult(str(err), is_error=True)
+        replaced = name in existing
+        existing[name] = entry
+        _write_user_sources(path, existing)
 
     verb = "Updated" if replaced else "Added"
     note = " (overrides builtin)" if is_builtin else ""
@@ -1170,14 +1174,15 @@ def remove_source(
         )
 
     path = _user_sources_path(config_dir)
-    try:
-        existing = _read_user_sources_raw(path)
-    except ValueError as err:
-        return ToolResult(str(err), is_error=True)
-    removed = name in existing
-    if removed:
-        del existing[name]
-        _write_user_sources(path, existing)
+    with _user_sources_lock(path):
+        try:
+            existing = _read_user_sources_raw(path)
+        except ValueError as err:
+            return ToolResult(str(err), is_error=True)
+        removed = name in existing
+        if removed:
+            del existing[name]
+            _write_user_sources(path, existing)
 
     cache_deleted = False
     cache_dir = (docs_dir or default_docs_dir()) / name
