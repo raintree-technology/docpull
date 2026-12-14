@@ -359,8 +359,9 @@ def run_monitor_once(
 
     ``summary.status`` is ``failed`` when any URL could not be refetched (those
     URLs are listed in ``summary.failures`` and never counted as unchanged),
-    else ``changed`` or ``unchanged``. A failed cycle does not advance the
-    baseline, so the next run diffs against the last fully verified snapshot.
+    else ``changed`` or ``unchanged``. A failed cycle, or one whose alert could
+    not be delivered, does not advance the baseline, so the next run diffs
+    against the last fully verified snapshot and sends the alert again.
     """
     if slack_webhook:
         _validate_slack_webhook(slack_webhook)
@@ -487,15 +488,22 @@ def run_monitor_once(
         github_issue_file.parent.mkdir(parents=True, exist_ok=True)
         github_issue_file.write_text(_monitor_markdown(payload), encoding="utf-8")
         payload["notification_outputs"]["github_issue_file"] = str(github_issue_file)
+    # When one channel failed last time, the other already has this change.
+    delivered = current.get("delivered_fingerprints") or {}
+
+    def should_send(channel: str) -> bool:
+        is_news = has_changes and not duplicate and delivered.get(channel) != fingerprint
+        return not dry_run and (bool(failures) or is_news)
+
     if slack_webhook:
         payload["notification_outputs"]["slack"] = _notify_slack(
             slack_webhook,
             payload,
-            should_send=not dry_run and (bool(failures) or (has_changes and not duplicate)),
+            should_send=should_send("slack"),
             post=slack_post or _post_json,
         )
     if webhook:
-        if not dry_run and (bool(failures) or (has_changes and not duplicate)):
+        if should_send("webhook"):
             try:
                 payload["notification_outputs"]["webhook"] = post_webhook(
                     webhook,
@@ -512,7 +520,16 @@ def run_monitor_once(
                 "status": "skipped",
                 "reason": "no new changes or failures",
             }
-    if refreshed:
+    outcomes = {
+        channel: payload["notification_outputs"].get(channel, {}).get("status")
+        for channel in ("slack", "webhook")
+    }
+    if refreshed and "error" in outcomes.values():
+        sent = {channel: fingerprint for channel, status in outcomes.items() if status == "sent"}
+        current["delivered_fingerprints"] = {**delivered, **sent}
+        _write_json(_monitor_dir(state_dir, str(current["name"])) / "monitor.json", current)
+    elif refreshed:
+        current.pop("delivered_fingerprints", None)
         current["baseline_pack_dir"] = str(refreshed_pack_dir.resolve())
         current["last_checked_at"] = utc_now_iso()
         if has_changes:
