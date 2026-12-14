@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +12,7 @@ import pytest
 
 from docpull import gc as gc_module
 from docpull.gc import GCError, collect_garbage, run_gc_cli
-from docpull.project import add_source, init_project, project_history, sync_project
+from docpull.project import add_source, init_project, project_history, project_paths, sync_project
 from tests.test_project_lifecycle import _install_site
 
 URL = "https://a.example.com/docs"
@@ -221,3 +223,44 @@ def test_retention_config_sets_gc_defaults(project, capsys) -> None:
     (root / "docpull.yaml").write_text(config + "retention:\n  keep_runs: 2\n", encoding="utf-8")
     assert run_gc_cli(["--json"]) == 0
     assert json.loads(capsys.readouterr().out)["deleted_runs"] == ["run_1", "run_2", "run_3"]
+
+
+def test_hold_waiting_for_gc_is_refused_when_gc_deleted_the_run(
+    project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, _digests = project
+    remove, deleting = gc_module._remove, threading.Event()
+
+    def slow(*args: Any) -> None:
+        deleting.set()
+        time.sleep(0.2)
+        remove(*args)
+
+    monkeypatch.setattr(gc_module, "_remove", slow)
+    sweep = threading.Thread(target=collect_garbage, args=(root,), kwargs={"keep": 1, "dry_run": False})
+    sweep.start()
+    try:
+        assert deleting.wait(10)
+        with pytest.raises(GCError, match="No run run_1"):
+            gc_module.add_hold("run_1", reason="matter 42", root=root)
+    finally:
+        sweep.join(30)
+    assert "run_1" not in _run_dirs(root)
+    assert gc_module.load_holds(project_paths(root)) == {}
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        {"run_1": {"reason": "matter 42"}},
+        {"holds": ["run_1"]},
+        {"holds": {"run_1": "matter 42"}},
+        ["run_1"],
+    ],
+)
+def test_gc_refuses_a_holds_file_with_the_wrong_shape(project, content: Any) -> None:
+    root, _digests = project
+    (_state(root) / "holds.json").write_text(json.dumps(content), encoding="utf-8")
+    with pytest.raises(GCError, match="holds.json"):
+        collect_garbage(root, keep=1, dry_run=False)
+    assert "run_1" in _run_dirs(root)

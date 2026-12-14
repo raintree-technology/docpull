@@ -18,6 +18,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `pypi:` sources build again under `robots: respect`. Robots matching now honours
   wildcards, so PyPI's `Disallow: /pypi/*/json` applies; packs fall back to the
   allowed release feed and record which fields it cannot provide.
+- A sync that loses locked pages no longer moves the lock or reports success. A
+  site that refuses every page fails, and lost typed-source pages are reported.
+- A sitemap outage no longer removes pages from `docpull.yaml`.
+- `update` and `remove` refuse to run when the locked run is missing, instead of
+  dropping the other sources.
+- `diff`, `watch` and `gc --keep` ignore failed runs. `watch` exits 1 when its
+  sync fails, and its `diff` and `export` fields are then null.
+- The CI policy, claims and needs gates check the locked run, not the latest one.
+- JSON and NDJSON files keep every page after `--resume` or a repeat cached
+  crawl. These formats now refetch every page.
+- `documents.db` files from 5.5.1 or earlier are converted on the next write, so
+  updated pages are saved.
+- MCP source edits refuse a malformed `sources.yaml` instead of erasing it.
+- Overlapping commands no longer lose sources from `docpull.yaml`.
+- The paid budget covers the whole project run, not each source.
+- `gc` refuses a holds file with the wrong shape, and a hold fails if `gc` has
+  already deleted the run.
 
 ### Added
 

@@ -68,7 +68,8 @@ def collect_garbage(
 ) -> dict[str, Any]:
     """Plan, and unless ``dry_run``, delete unreferenced runs, archives, and indexes.
 
-    The newest ``keep`` runs are kept, plus every protected run. With
+    The newest ``keep`` runs are kept, plus every protected run. Failed and dry
+    runs have no documents and do not count toward ``keep``. With
     ``older_than_days`` a run must also be older than that many days to go.
     ``bytes_freed`` is what was freed, or in a dry run what would be.
     """
@@ -97,7 +98,8 @@ def _collect(
     runs = _list_runs(paths, state)
     protected = _protected_runs(project_root, paths)
     newest = [run_id for run_id, _ in sorted(runs.items(), key=lambda item: (-item[1], item[0]))]
-    retained = set(newest[:keep]) | (set(protected) & set(runs))
+    counted = [run_id for run_id in newest if not _has_no_documents(paths.runs / run_id)]
+    retained = set(counted[:keep]) | (set(protected) & set(runs))
     cutoff = None if older_than_days is None else time.time() - older_than_days * 86400
     doomed = sorted(
         run_id for run_id in runs if run_id not in retained and (cutoff is None or runs[run_id] < cutoff)
@@ -151,12 +153,21 @@ def _list_runs(paths: ProjectPaths, state: Path) -> dict[str, float]:
     return result
 
 
-def _run_time(run_dir: Path) -> float:
+def _run_payload(run_dir: Path) -> dict[str, Any]:
     try:
         payload = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        payload = None
-    if isinstance(payload, dict):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _has_no_documents(run_dir: Path) -> bool:
+    return _run_payload(run_dir).get("status") in {"failed", "dry_run"}
+
+
+def _run_time(run_dir: Path) -> float:
+    payload = _run_payload(run_dir)
+    if payload:
         for key in ("finished_at", "generated_at", "started_at"):
             value = payload.get(key)
             if isinstance(value, str):
@@ -209,7 +220,9 @@ def load_holds(paths: ProjectPaths) -> dict[str, dict[str, Any]]:
         # Fail closed: an unreadable holds file must not let gc delete held runs.
         raise GCError(f"Cannot read {path}: {err}; fix or remove it before running gc") from err
     holds = data.get("holds") if isinstance(data, dict) else None
-    return {str(k): v for k, v in holds.items() if isinstance(v, dict)} if isinstance(holds, dict) else {}
+    if not isinstance(holds, dict) or not all(isinstance(hold, dict) for hold in holds.values()):
+        raise GCError(f'{path} must look like {{"holds": {{"RUN_ID": {{...}}}}}}; fix or remove it')
+    return holds
 
 
 def _write_holds(paths: ProjectPaths, holds: dict[str, dict[str, Any]]) -> None:
@@ -226,9 +239,10 @@ def add_hold(run_id: str, *, reason: str, root: Path | None = None) -> dict[str,
     if not _RUN_ID_RE.fullmatch(run_id):
         raise GCError(f"Invalid run id: {run_id!r}")
     paths = project_paths(find_project_root(root or Path.cwd()))
-    if not (paths.runs / run_id).is_dir():
-        raise GCError(f"No run {run_id} in {paths.runs}")
     with file_lock(paths.state / _SYNC_LOCK_FILENAME):
+        # Checked under the lock: a gc that held it may just have deleted the run.
+        if not (paths.runs / run_id).is_dir():
+            raise GCError(f"No run {run_id} in {paths.runs}")
         holds = load_holds(paths)
         hold = {
             "reason": reason.strip() or "unspecified",

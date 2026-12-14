@@ -256,6 +256,11 @@ def test_ci_needs_and_disputed_gates(tmp_path: Path, monkeypatch: pytest.MonkeyP
         {"id": "sla", "status": "uncovered"},
     ]
 
+    # A later scoped run is not what the lock pins, so it cannot hide the dispute.
+    sync_project(root=tmp_path, run_id="run_2", source_name="alpha")
+    gates = {gate["name"]: gate for gate in run_context_ci(path=tmp_path)["gates"]}
+    assert gates["disputed_claims"]["value"] == 1
+
 
 def test_ci_skips_claim_gates_by_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from docpull.context_ci import run_context_ci

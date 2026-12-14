@@ -842,3 +842,22 @@ def test_explain_routes_lists_discovery_sources_for_url():
 def test_explain_routes_rejects_non_https_url():
     result = explain_routes("http://insecure.example.com")
     assert result.is_error is True
+
+
+@pytest.mark.parametrize(
+    "damage",
+    ["  bad: [unclosed\n", "  bare: https://bare.example.com/\n", "  no_url:\n    max_pages: 3\n"],
+)
+def test_source_edits_refuse_a_sources_file_they_cannot_read_in_full(tmp_path, damage):
+    for name in "abc":
+        assert not add_source(name, f"https://{name}.example.com/", config_dir=tmp_path).is_error
+    path = tmp_path / "sources.yaml"
+    path.write_text(path.read_text() + damage)
+    before = path.read_text()
+
+    added = add_source("new", "https://new.example.com/", config_dir=tmp_path)
+    removed = remove_source("a", config_dir=tmp_path)
+
+    assert path.read_text() == before
+    assert added.is_error and removed.is_error
+    assert "sources.yaml" in added.text

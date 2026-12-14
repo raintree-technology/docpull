@@ -262,7 +262,17 @@ def run_context_ci(
         gates.extend(_org_policy_gates(target, thresholds))
 
     if sync_payload:
-        gates.append(_gate("project_sync", "pass", "Project sync completed before CI.", details=sync_payload))
+        synced = sync_payload["status"] == "success"
+        gates.append(
+            _gate(
+                "project_sync",
+                "pass" if synced else "fail",
+                "Project sync completed before CI."
+                if synced
+                else f"Project sync before CI finished as {sync_payload['status']}.",
+                details=sync_payload,
+            )
+        )
 
     payload = _build_report(
         target=target,
@@ -330,6 +340,14 @@ def _project_target(project_root: Path) -> dict[str, Any]:
         "report_dir": str(pack_dir or project_root),
         "context_lock": str(paths.context_lock),
     }
+
+
+def _locked_run_id(target: dict[str, Any]) -> str | None:
+    """The run the lock pins; gates that speak of locked pages must not read a newer run."""
+    from .project import _read_context_lock
+
+    lock = _read_context_lock(Path(target["context_lock"])) or {}
+    return lock.get("run_id") or target.get("latest_run_id")
 
 
 def _resolve_thresholds(
@@ -967,7 +985,7 @@ def _claims_gates(target: dict[str, Any], thresholds: CIThresholds) -> list[dict
         return []
     if thresholds.max_disputed_claims is None and not config.needs:
         return []
-    run_id = target.get("latest_run_id")
+    run_id = _locked_run_id(target)
     if not run_id:
         return []
     from .claims import _project_run, agreement, run_claims
@@ -1096,12 +1114,16 @@ def _org_policy_gates(target: dict[str, Any], thresholds: CIThresholds) -> list[
         config = load_project_config(root)
     except (PolicyError, ProjectError) as err:
         return [_gate("org_policy", "fail", f"Org policy could not be loaded: {err}")]
-    run_id = target.get("latest_run_id")
+    run_id = _locked_run_id(target)
     documents = root / ".docpull" / "runs" / str(run_id) / "documents.jsonl" if run_id else None
     records = []
     if documents is not None and documents.exists():
         records = [
             json.loads(line) for line in documents.read_text(encoding="utf-8").splitlines() if line.strip()
+        ]
+    if not records:
+        return [
+            _gate("org_policy", "fail", f"Run {run_id} has no pages to check against {policy_path.name}.")
         ]
     violations: list[dict[str, Any]] = []
     now = datetime.now(UTC)

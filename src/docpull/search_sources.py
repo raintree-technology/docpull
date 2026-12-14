@@ -16,7 +16,8 @@ import asyncio
 from typing import Any
 from urllib.parse import quote_plus
 
-from .web_search import PAID_BACKENDS, WebSearchError, search_web
+from .accounting import current_spend
+from .web_search import PAID_BACKENDS, WebSearchError, paid_search_cost, search_web
 
 _SEARCH_PAGES = {
     "brave": "https://search.brave.com/search?q={q}",
@@ -39,6 +40,7 @@ def search_source_urls(config: Any, source: Any) -> list[str]:
 
     spec = source.search
     max_cost = None
+    spend = current_spend()
     if spec.backend in PAID_BACKENDS:
         budget = config.budget.maximum_paid_cost_usd
         if not budget:
@@ -46,7 +48,7 @@ def search_source_urls(config: Any, source: Any) -> list[str]:
                 f"Search source {source.name} uses the paid backend {spec.backend}; "
                 "set budget.maximum_paid_cost_usd in docpull.yaml to allow it"
             )
-        max_cost = float(budget)
+        max_cost = round(float(budget) - spend.usd, 6)
     try:
         response = asyncio.run(
             search_web(
@@ -60,6 +62,8 @@ def search_source_urls(config: Any, source: Any) -> list[str]:
         )
     except WebSearchError as err:
         raise ProjectError(f"Search failed for {source.name}: {err}") from err
+    if spec.backend in PAID_BACKENDS:
+        spend.add(paid_search_cost(spec.backend))
     return [hit.url for hit in response.hits if hit.url.startswith("https://")]
 
 

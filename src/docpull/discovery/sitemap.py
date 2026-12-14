@@ -90,6 +90,8 @@ class SitemapDiscoverer:
         # never read a partial listing as "these pages were removed".
         self.complete = True
         self.sitemap_found = False
+        # True once a sitemap location answered with anything but "not here".
+        self._fetch_failed = False
         self._required_sitemaps: set[str] = set()
 
     def agent_files_discoverer(self) -> AgentFilesDiscoverer:
@@ -106,6 +108,11 @@ class SitemapDiscoverer:
             pattern_filter=self._filter,
             robots_checker=self._robots,
         )
+
+    @property
+    def unreadable(self) -> bool:
+        """True when the site may have a sitemap that this run could not read."""
+        return not self.complete or (self._fetch_failed and not self.sitemap_found)
 
     def _is_in_scope(self, url: str) -> bool:
         """Keep sitemap discovery aligned with the crawl origin."""
@@ -152,16 +159,19 @@ class SitemapDiscoverer:
 
             if response.status_code != 200:
                 logger.debug(f"Sitemap returned status {response.status_code}: {url}")
+                self._fetch_failed = self._fetch_failed or response.status_code not in (404, 410)
                 return None
 
             if len(response.content) > self.MAX_SITEMAP_SIZE:
                 logger.warning(f"Sitemap too large ({len(response.content)} bytes): {url}")
+                self._fetch_failed = True
                 return None
 
             return response.content
 
         except Exception as e:
             logger.debug(f"Failed to fetch sitemap {url}: {e}")
+            self._fetch_failed = True
             return None
 
     def _parse_sitemap(self, content: bytes) -> tuple[list[str], list[str]]:
@@ -292,6 +302,7 @@ class SitemapDiscoverer:
         self.complete = True
         # A readable sitemap listed URLs or child sitemaps, even if filters dropped them all.
         self.sitemap_found = False
+        self._fetch_failed = False
         self._required_sitemaps = set()
 
         # If URL looks like a sitemap, use it directly

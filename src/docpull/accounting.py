@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -15,6 +18,34 @@ ACCOUNTING_ARTIFACT = "run.accounting.json"
 
 class BudgetError(RuntimeError):
     """Raised when a paid-capable action violates the configured budget."""
+
+
+@dataclass
+class PaidSpend:
+    """Estimated USD spent so far against one budget."""
+
+    usd: float = 0.0
+
+    def add(self, cost: float) -> None:
+        self.usd = round(self.usd + cost, 6)
+
+
+_shared_spend: ContextVar[PaidSpend | None] = ContextVar("docpull_shared_spend", default=None)
+
+
+def current_spend() -> PaidSpend:
+    """The project run's counter, or a fresh one outside a project run."""
+    return _shared_spend.get() or PaidSpend()
+
+
+@contextmanager
+def shared_spend() -> Iterator[None]:
+    """Count every paid call made inside this block against one budget."""
+    token = _shared_spend.set(PaidSpend())
+    try:
+        yield
+    finally:
+        _shared_spend.reset(token)
 
 
 @dataclass(frozen=True)

@@ -512,7 +512,8 @@ def _coerce_records(records: list[dict[str, Any]]) -> list[DocumentRecord]:
 
 
 def _coerce_record(record: dict[str, Any]) -> DocumentRecord:
-    data = dict(record)
+    # A column added to an older SQLite file is NULL; leave it out so the model default applies.
+    data = {key: value for key, value in record.items() if value is not None}
     url = str(data.get("url") or "")
     if not url:
         raise PackReadError("Document record is missing url")
