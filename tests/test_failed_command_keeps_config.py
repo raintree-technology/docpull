@@ -1,4 +1,4 @@
-"""A command that fails leaves docpull.yaml as it was, so the same command can be retried."""
+"""A command that failed can be run again."""
 
 from __future__ import annotations
 
@@ -8,7 +8,9 @@ from typing import Any
 import pytest
 
 from docpull import project as project_module
+from docpull import registry as registry_module
 from docpull.project import ProjectError, add_source, install_project, remove_sources, sync_project
+from docpull.registry import Recipe, RecipeSource, RegistryError, install_recipe
 from tests.offline_site import install_site, lock, make_project, page
 
 A, B = "https://a.example.com/", "https://b.example.com/"
@@ -65,3 +67,25 @@ def test_failed_remove_can_be_retried(
     assert remove_sources(["b"], root=tmp_path)["removed"] == ["b"]
     assert [source["name"] for source in lock(tmp_path)["sources"]] == ["a"]
     assert install_project(root=tmp_path, frozen=True)["source_count"] == 1
+
+
+def test_failed_recipe_install_can_be_retried(
+    tmp_path: Path, site: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make_project(tmp_path, a=A)
+    sync_project(root=tmp_path, run_id="r1")
+    source = RecipeSource(name="b", url=B, discovered_urls=[B])
+    recipe = Recipe(schema_version=1, name="pack", version="1.0.0", sources=[source], expected={"b": {}})
+
+    def network_down(**_kwargs: Any) -> Any:
+        raise ProjectError("network down")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(registry_module, "sync_project", network_down)
+        with pytest.raises(RegistryError, match="network down"):
+            install_recipe(recipe, tmp_path)
+
+    assert install_recipe(recipe, tmp_path)["sources"]["b"]["new"] == 1
+    assert [item["name"] for item in lock(tmp_path)["sources"]] == ["a", "b"]
+    with pytest.raises(RegistryError, match="already has sources"):
+        install_recipe(recipe, tmp_path)
