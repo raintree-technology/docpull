@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -70,3 +72,48 @@ async def test_refresh_still_drops_pages_the_site_removed(tmp_path: Path, site: 
     assert result.text.startswith("Fetched lib")
     assert _files(tmp_path) == 2
     assert "partial" not in _meta(tmp_path)
+
+
+_SWAP_AND_DIE = """
+import os, sys, uuid
+from pathlib import Path
+from docpull.mcp import tools
+
+docs = Path(sys.argv[1])
+staging = docs / f".lib.staging-{uuid.uuid4().hex}"
+staging.mkdir()
+real = os.replace
+
+def replace(source, target):
+    if Path(source) == staging:
+        os._exit(9)
+    real(source, target)
+
+os.replace = replace
+tools._swap_in_staging(staging, docs / "lib")
+"""
+
+
+async def test_a_swap_killed_half_way_is_undone(tmp_path: Path, site: dict[str, Any]) -> None:
+    await tools.ensure_docs("lib", docs_dir=tmp_path)
+    killed = subprocess.run([sys.executable, "-c", _SWAP_AND_DIE, str(tmp_path)], check=False)
+    assert killed.returncode == 9
+    assert _files(tmp_path) == 0
+    other = tmp_path / f".lib.old-notes.old-{'0' * 32}"  # belongs to a source named lib.old-notes
+    other.mkdir()
+
+    site.update(dict.fromkeys([A, *PAGES], 503))
+    result = await tools.ensure_docs("lib", docs_dir=tmp_path)
+
+    assert result.data and result.data["cached"] is True
+    assert _files(tmp_path) == 6
+    assert [path.name for path in tmp_path.glob(".lib.*-*")] == [other.name]
+
+
+async def test_leftovers_next_to_good_docs_are_deleted(tmp_path: Path, site: dict[str, Any]) -> None:
+    await tools.ensure_docs("lib", docs_dir=tmp_path)
+    for kind in ("old", "staging"):
+        (tmp_path / f".lib.{kind}-{'a' * 32}").mkdir()
+    await tools.ensure_docs("lib", docs_dir=tmp_path, force=True)
+    assert _files(tmp_path) == 6
+    assert not list(tmp_path.glob(".lib.*-*"))

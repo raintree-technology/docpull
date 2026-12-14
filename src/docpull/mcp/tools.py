@@ -15,6 +15,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import shutil
 import time
 import uuid
@@ -218,7 +219,8 @@ def _lock_path(docs_dir: Path, source: str) -> Path:
 def _swap_in_staging(staging: Path, target_dir: Path) -> None:
     """Replace ``target_dir`` with ``staging`` so pages removed upstream
     don't survive a refresh. The old tree is renamed aside first, so the
-    window with no ``target_dir`` is two renames long."""
+    window with no ``target_dir`` is two renames long. ``_undo_killed_swap``
+    repairs a process killed inside it."""
     old: Path | None = None
     if target_dir.exists():
         old = target_dir.with_name(f".{target_dir.name}.old-{uuid.uuid4().hex}")
@@ -231,6 +233,18 @@ def _swap_in_staging(staging: Path, target_dir: Path) -> None:
         raise
     if old is not None:
         shutil.rmtree(old, ignore_errors=True)
+
+
+def _undo_killed_swap(target_dir: Path) -> None:
+    """Put back docs that a killed swap left renamed aside, and delete what
+    killed crawls left behind. Call with the source's file lock held."""
+    leftover = re.compile(rf"\.{re.escape(target_dir.name)}\.(old|staging)-[0-9a-f]{{32}}")
+    for path in list(target_dir.parent.iterdir()):
+        match = leftover.fullmatch(path.name)
+        if match and match[1] == "old" and not target_dir.exists():
+            os.replace(path, target_dir)
+        elif match:
+            shutil.rmtree(path, ignore_errors=True)
 
 
 # Profiles the MCP server exposes. CUSTOM is intentionally excluded — it is
@@ -354,6 +368,7 @@ async def ensure_docs(
             acquire.add_done_callback(_release)
             raise
         try:
+            _undo_killed_swap(target_dir)
             if not force or meta_mtime() != mtime_before:
                 hit = cached_result()
                 if hit is not None:
