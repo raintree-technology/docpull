@@ -387,7 +387,8 @@ async def _crawl_source(
     Staging means a refresh drops pages deleted upstream and readers never
     see a half-written tree. Any interruption (exception, cancellation,
     KeyboardInterrupt) keeps the previous tree and writes a partial meta so
-    the cache is treated as stale.
+    the cache is treated as stale. So does a refresh that lost pages to an
+    outage: more than a tenth failed or were refused, and fewer remain.
     """
     profile_name = profile_enum.value
     staging = docs_dir / f".{source}.staging-{uuid.uuid4().hex}"
@@ -398,6 +399,7 @@ async def _crawl_source(
         output=OutputConfig(directory=staging),
     )
     fetched = 0
+    refused = 0
     completed = False
     try:
         async with _fetcher_class()(config) as fetcher:
@@ -406,8 +408,27 @@ async def _crawl_source(
                     fetched += 1
                     if on_progress is not None:
                         await on_progress(fetched, max_pages)
+                elif event.type.value == "fetch_skipped":
+                    status_code = getattr(event, "status_code", None) or 0
+                    # 404 and 410 mean the page is gone, not that the site is in trouble.
+                    refused += 400 <= status_code < 500 and status_code not in (404, 410)
             stats = fetcher.stats
         staging.mkdir(parents=True, exist_ok=True)
+        before, after = (sum(1 for _ in tree.rglob("*.md")) for tree in (target_dir, staging))
+        failed = stats.pages_failed + refused
+        if after < before and (not after or failed * 10 > after + failed):
+            return ToolResult(
+                f"Kept the previous {before} files of {source} at {target_dir}: the refresh got only "
+                f"{after} ({stats.pages_skipped} skipped, {stats.pages_failed} failed). Try again later.",
+                data={
+                    "source": source,
+                    "cached": True,
+                    "pages_fetched": stats.pages_fetched,
+                    "pages_skipped": stats.pages_skipped,
+                    "pages_failed": stats.pages_failed,
+                    "target_dir": str(target_dir),
+                },
+            )
         _swap_in_staging(staging, target_dir)
         page_count = sum(1 for _ in target_dir.rglob("*.md"))
         _write_meta(
