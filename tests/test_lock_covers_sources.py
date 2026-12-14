@@ -82,3 +82,23 @@ def test_install_accepts_a_source_that_synced_with_no_pages(
     (tmp_path / ".docpull/context.lock.json").unlink()
     project_module.install_project(root=tmp_path)
     assert lock(tmp_path)["run_id"] == "r1"
+
+
+def test_lock_that_pins_a_one_source_run_is_not_complete(tmp_path: Path) -> None:
+    make_project(tmp_path, a=A, b=B)
+    sync_project(root=tmp_path, run_id="full")
+    sync_project(root=tmp_path, run_id="scoped", source_name="a")
+    config = project_module.load_project_config(tmp_path)
+    assert project_module.context_dependency_status(root=tmp_path)["lock_status"] == "locked"
+    # DocPull 6.0 to 6.8 locked every run, including `sync --source a`.
+    project_module._write_context_lock(project_root=tmp_path, config=config, run_id="scoped")
+    before = lock(tmp_path)
+
+    assert project_module.context_dependency_status(root=tmp_path)["lock_status"] == "drifted"
+    with pytest.raises(ProjectError, match="no pages for: b.*docpull sync"):
+        project_module.update_project(["a"], root=tmp_path)
+    assert lock(tmp_path) == before
+
+    sync_project(root=tmp_path, run_id="repaired")
+    assert project_module.context_dependency_status(root=tmp_path)["lock_status"] == "locked"
+    assert project_module.update_project(["a"], root=tmp_path)["status"] == "success"

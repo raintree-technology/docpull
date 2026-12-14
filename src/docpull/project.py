@@ -1515,7 +1515,7 @@ def context_dependency_status(*, root: Path | None = None) -> dict[str, Any]:
         "source_count": len(config.sources),
         "sources": sources,
         "lockfile": str(paths.context_lock),
-        "lock_status": _context_lock_status(config, lock),
+        "lock_status": _context_lock_status(project_root, config, lock),
         "lock_hash": lock.get("lock_hash") if isinstance(lock, dict) else None,
         "last_run_id": latest,
         "last_run_status": latest_run.get("status") if latest_run else None,
@@ -4086,6 +4086,12 @@ def _carried_source_records(
             f"Locked run {locked_run_id} is not on this machine, so the other sources' pages cannot be "
             "kept. Restore it with `docpull install --frozen` or run `docpull sync`."
         )
+    missing = _sources_missing_from_run(project_root, carried, str(locked_run_id))
+    if missing:
+        raise ProjectError(
+            f"Locked run {locked_run_id} has no pages for: {', '.join(missing)}. "
+            "Run `docpull sync` to fetch every source."
+        )
     previous = _read_run_records_for_lock(project_root, str(locked_run_id))
     carried_names = {source.name for source in carried}
     records = [record for record in previous if _record_source_name(record) in carried_names]
@@ -4631,12 +4637,20 @@ def _validate_context_lock(config: ProjectConfig, lock: dict[str, Any]) -> None:
         )
 
 
-def _context_lock_status(config: ProjectConfig, lock: dict[str, Any] | None) -> str:
+def _context_lock_status(project_root: Path, config: ProjectConfig, lock: dict[str, Any] | None) -> str:
     if not lock:
         return "missing"
     try:
         _validate_context_lock(config, lock)
     except ProjectError:
+        return "drifted"
+    run_id = str(lock.get("run_id") or "")
+    # DocPull 6.0 to 6.8 could pin a one-source run. Without the run here there is nothing to check.
+    if (
+        run_id
+        and (project_paths(project_root).runs / run_id / "documents.jsonl").is_file()
+        and _sources_missing_from_run(project_root, config.sources, run_id)
+    ):
         return "drifted"
     return "locked"
 
