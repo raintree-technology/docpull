@@ -119,10 +119,12 @@ def _collect(
     bytes_freed = sum(_size(path) for path in (*run_targets, *artifact_targets, *indexes))
 
     if not dry_run:
+        # Rows go first: if gc is interrupted, the folders left behind are found by the next
+        # one, but rows without a folder would break `diff`. Clear any such rows too.
+        orphaned = _indexed_run_ids(paths.index) - set(runs) - set(protected)
+        _delete_index_rows(paths.index, [*doomed, *sorted(orphaned)])
         for path in run_targets:
             _remove(path, state)
-        if doomed:
-            _delete_index_rows(paths.index, doomed)
         for path in (*artifact_targets, *indexes):
             _remove(path, state)
 
@@ -447,9 +449,21 @@ def _table_exists(conn: sqlite3.Connection, table: str) -> bool:
     return row is not None
 
 
+def _indexed_run_ids(index: Path) -> set[str]:
+    if not index.is_file():
+        return set()
+    conn = _connect_index(index)
+    try:
+        if not _table_exists(conn, "runs"):
+            return set()
+        return {str(row[0]) for row in conn.execute("SELECT run_id FROM runs")}
+    finally:
+        conn.close()
+
+
 def _delete_index_rows(index: Path, run_ids: list[str]) -> None:
     """Drop index rows for deleted runs so history, diff, and status never name them."""
-    if not index.is_file():
+    if not run_ids or not index.is_file():
         return
     conn = _connect_index(index)
     try:
