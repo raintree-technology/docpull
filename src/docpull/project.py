@@ -3851,10 +3851,21 @@ def _index_run(
     with _index_transaction(paths.index) as conn:
         conn.execute(
             """
-            INSERT OR REPLACE INTO runs
+            INSERT INTO runs
             (run_id, started_at, finished_at, status, source_count, document_count,
              chunk_count, failed_count, skipped_count, output_dir)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            -- A run indexed again keeps the change counts that diff added to its row.
+            ON CONFLICT(run_id) DO UPDATE SET
+                started_at = excluded.started_at,
+                finished_at = excluded.finished_at,
+                status = excluded.status,
+                source_count = excluded.source_count,
+                document_count = excluded.document_count,
+                chunk_count = excluded.chunk_count,
+                failed_count = excluded.failed_count,
+                skipped_count = excluded.skipped_count,
+                output_dir = excluded.output_dir
             """,
             (
                 run_payload["run_id"],
@@ -3916,6 +3927,7 @@ def _index_run(
                     str(chunk["content_hash"]),
                 ),
             )
+        conn.execute("DELETE FROM errors WHERE run_id = ?", (run_payload["run_id"],))
         for item in errors:
             conn.execute(
                 """
