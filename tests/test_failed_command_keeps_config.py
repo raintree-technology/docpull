@@ -15,6 +15,7 @@ from docpull.project import (
     add_sources,
     install_project,
     load_project_config,
+    release_context_pack,
     remove_sources,
     sync_project,
 )
@@ -107,3 +108,27 @@ def test_failed_add_of_two_sources_adds_neither(tmp_path: Path, site: dict[str, 
         assert load_project_config(tmp_path).sources == []
     added = add_sources([A, "react", B], root=tmp_path)["sources"]
     assert [source["url"] for source in added] == [s.url for s in load_project_config(tmp_path).sources]
+
+
+def test_failed_release_leaves_its_tag_free(
+    tmp_path: Path, site: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make_project(tmp_path, a=A)
+    sync_project(root=tmp_path, run_id="r1")
+    with pytest.raises(ProjectError, match="Run does not exist: typo"):
+        release_context_pack(target="claude", run_id="typo", tag="v1", root=tmp_path)
+    assert not (tmp_path / ".docpull/releases/v1").exists()
+
+    def killed(**_kwargs: Any) -> Any:
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(project_module, "review_project_run", killed)
+        with pytest.raises(KeyboardInterrupt):  # after the export, before release.json
+            release_context_pack(target="cursor", run_id="r1", tag="v1", root=tmp_path)
+
+    release = release_context_pack(target="claude", run_id="r1", tag="v1", root=tmp_path)
+    pack = Path(release["release_dir"]) / "context-pack"
+    assert (pack / "context.md").is_file() and not list(pack.glob("*.mdc"))
+    with pytest.raises(ProjectError, match="Release already exists: v1"):
+        release_context_pack(target="claude", run_id="r1", tag="v1", root=tmp_path)

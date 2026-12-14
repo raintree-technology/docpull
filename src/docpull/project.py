@@ -2695,34 +2695,37 @@ def release_context_pack(
     target_name = _context_target(target)
     release_tag = _safe_release_tag(tag or f"{target_name}-{selected_run_id}")
     release_dir = paths.releases / release_tag
-    if release_dir.exists():
-        raise ProjectError(f"Release already exists: {release_tag}")
-    release_dir.mkdir(parents=True)
-    export_payload = export_context_pack(
-        target=target_name,
-        run_id=selected_run_id,
-        output_dir=release_dir / "context-pack",
-        root=project_root,
-    )
-    diff_payload = _latest_diff_payload(run_dir)
-    review_payload = review_project_run(run_id=selected_run_id, root=project_root)
-    release_payload = {
-        "schema_version": PROJECT_SCHEMA_VERSION,
-        "generated_at": utc_now_iso(),
-        "project": config.name,
-        "tag": release_tag,
-        "run_id": selected_run_id,
-        "target": target_name,
-        "release_dir": str(release_dir),
-        "export": export_payload,
-        "diff_summary": _dict_value(diff_payload.get("summary") if diff_payload else None),
-        "review_summary": review_payload["summary"],
-        "citations": "context-pack/citations.json",
-        # Descriptive metadata, not a credential.
-        "secret_handling": "Source credential values are not stored in release artifacts.",  # nosec B105
-    }
-    _write_json(release_dir / "release.json", release_payload)
-    _index_release(project_root, release_payload)
+    with file_lock(paths.state / "release.lock"):
+        if (release_dir / "release.json").exists():
+            raise ProjectError(f"Release already exists: {release_tag}")
+        # release.json is written last: a folder without one is a release that failed part way.
+        if release_dir.exists():
+            shutil.rmtree(release_dir)
+        export_payload = export_context_pack(
+            target=target_name,
+            run_id=selected_run_id,
+            output_dir=release_dir / "context-pack",
+            root=project_root,
+        )
+        diff_payload = _latest_diff_payload(run_dir)
+        review_payload = review_project_run(run_id=selected_run_id, root=project_root)
+        release_payload = {
+            "schema_version": PROJECT_SCHEMA_VERSION,
+            "generated_at": utc_now_iso(),
+            "project": config.name,
+            "tag": release_tag,
+            "run_id": selected_run_id,
+            "target": target_name,
+            "release_dir": str(release_dir),
+            "export": export_payload,
+            "diff_summary": _dict_value(diff_payload.get("summary") if diff_payload else None),
+            "review_summary": review_payload["summary"],
+            "citations": "context-pack/citations.json",
+            # Descriptive metadata, not a credential.
+            "secret_handling": "Source credential values are not stored in release artifacts.",  # nosec B105
+        }
+        _write_json(release_dir / "release.json", release_payload)
+        _index_release(project_root, release_payload)
     return release_payload
 
 
