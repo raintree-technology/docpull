@@ -1482,7 +1482,9 @@ def _install_frozen_project(
                 expected_run = dict(run)
                 actual_run.pop("context_lock_hash", None)
                 expected_run.pop("context_lock_hash", None)
-                if actual_run != expected_run or run_fingerprints(run_dir) != run_fingerprints(staged):
+                # diff, review and ci add their reports to the run folder, so it may hold more files.
+                missing_or_changed = run_fingerprints(staged).items() - run_fingerprints(run_dir).items()
+                if actual_run != expected_run or missing_or_changed:
                     raise ProjectError(f"Existing run differs from frozen artifact: {run_id}")
             else:
                 # Validation finishes before any project state is created or changed.
