@@ -3609,6 +3609,9 @@ def ensure_project_index(root: Path, config: ProjectConfig | None = None) -> Pat
                 """,
                 (config.name, str(paths.config), str(paths.state), now, now),
             )
+            # A copy of docpull.yaml, rebuilt whole: a rename or URL swap would collide with
+            # the old rows' UNIQUE url.
+            conn.execute("DELETE FROM sources")
             for source in config.sources:
                 conn.execute(
                     """
@@ -3616,16 +3619,6 @@ def ensure_project_index(root: Path, config: ProjectConfig | None = None) -> Pat
                     (source_name, url, source_type, discover, discovered_count, discovered_at,
                      auth_type, auth_policy, auth_ready, updated_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(source_name) DO UPDATE SET
-                        url=excluded.url,
-                        source_type=excluded.source_type,
-                        discover=excluded.discover,
-                        discovered_count=excluded.discovered_count,
-                        discovered_at=excluded.discovered_at,
-                        auth_type=excluded.auth_type,
-                        auth_policy=excluded.auth_policy,
-                        auth_ready=excluded.auth_ready,
-                        updated_at=excluded.updated_at
                     """,
                     (
                         source.name,
@@ -3640,15 +3633,6 @@ def ensure_project_index(root: Path, config: ProjectConfig | None = None) -> Pat
                         now,
                     ),
                 )
-            if config.sources:
-                placeholders = ",".join("?" for _source in config.sources)
-                conn.execute(
-                    # Placeholders are generated from source count; values are bound separately.
-                    f"DELETE FROM sources WHERE source_name NOT IN ({placeholders})",  # nosec B608
-                    tuple(source.name for source in config.sources),
-                )
-            else:
-                conn.execute("DELETE FROM sources")
     return paths.index
 
 
