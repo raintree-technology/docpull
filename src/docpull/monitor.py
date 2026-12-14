@@ -694,10 +694,11 @@ def scheduler_snippet(
     monitor_name = str(config["name"])
     state = state_dir.resolve()
     if kind == "cron":
+        schedule = config.get("schedule")
+        if not schedule or schedule == "manual":  # the default, which cron cannot read
+            schedule = "0 * * * *"
         snippet = (
-            f"# {monitor_name}\n"
-            f"{config.get('schedule') or '0 * * * *'} "
-            f"docpull monitor --state-dir {state} run {monitor_name} --once\n"
+            f"# {monitor_name}\n{schedule} docpull monitor --state-dir {state} run {monitor_name} --once\n"
         )
     elif kind == "launchd":
         label = f"technology.raintree.docpull.{monitor_name}"

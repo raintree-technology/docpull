@@ -14,7 +14,7 @@ import pytest
 
 from docpull import local_workflows
 from docpull import monitor as monitor_module
-from docpull.monitor import init_monitor, run_monitor_once, set_monitor_paused
+from docpull.monitor import init_monitor, run_monitor_once, scheduler_snippet, set_monitor_paused
 from tests.pack_fixtures import write_context_pack
 
 URL = "https://docs.example.com/pricing"
@@ -122,3 +122,8 @@ def test_init_repairs_an_unreadable_config(state: Path, tmp_path: Path) -> None:
     (state / "w/monitor.json").write_text("{bad")
     init_monitor("w", tmp_path / "pack", state_dir=state)
     assert _config(state)["paused"] is False
+
+
+def test_cron_snippet_of_a_default_monitor_is_hourly(state: Path) -> None:
+    line = scheduler_snippet("w", state_dir=state)["snippet"].splitlines()[1]
+    assert line.startswith("0 * * * * docpull monitor ")
