@@ -35,6 +35,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The paid budget covers the whole project run, not each source.
 - `gc` refuses a holds file with the wrong shape, and a hold fails if `gc` has
   already deleted the run.
+- A locked page that starts answering 401, 403 or another 4xx keeps its place in
+  the lock and makes the sync `partial`. 404 and 410 still remove a page.
+- Pages with U+2028, U+2029 or U+0085 in a title or code block no longer break
+  syncs and packs.
+- Renaming a source or swapping two URLs in `docpull.yaml` no longer crashes
+  `status`, `sync`, `diff` and `history`.
+- `export` after `add` no longer locks a source that was never synced.
+- `install` without a lock pins the newest run that has every source, and
+  refuses when there is none.
+- `update` refuses, and `status` says `drifted`, when the locked run has no pages
+  for a source.
+- SQLite output replaces a changed page instead of keeping its old versions.
+- `docpull monitor` sends an alert again when Slack or the webhook refused it.
+- `docpull monitor` and `docpull refresh` no longer report unchanged pages as
+  changed. Pages from packs without front matter are refreshed without it.
+- `docpull monitor hooks` also alerts on failed or partial refetches, citations
+  it could not check, and unexpected errors.
+- `export` and `install` no longer undo a sync that finishes meanwhile.
+- `docpull monitor hooks` handles a redelivered event once, and alerts only on
+  citations that the event damaged.
+- An MCP refresh during an outage keeps the docs it already had.
+- `accounting.json` and `run.json` report paid requests and their estimated cost.
+- `docpull ci` fails when pages changed after `pack.score.json` or
+  `pack.audit.json` was written, even if the record count is the same.
+- `gc` no longer leaves index rows for deleted runs when it is interrupted, and
+  clears rows left by earlier versions.
 
 ### Added
 
