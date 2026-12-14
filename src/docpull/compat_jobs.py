@@ -8,7 +8,7 @@ Clients that need durable jobs should persist results themselves.
 
 Create requests accept an optional ``idempotencyKey`` (or ``idempotency_key``)
 body field; a retried POST with the same key and job kind returns the existing
-job instead of starting a duplicate.
+job instead of starting a duplicate. The same key with another body is a 409.
 """
 
 from __future__ import annotations
@@ -40,6 +40,14 @@ Crawler = Callable[[str, int, int, list[str], list[str], Callable[["Page"], None
 
 class JobRequestError(ValueError):
     """Invalid job request."""
+
+    status = 400
+
+
+class IdempotencyConflictError(JobRequestError):
+    """An idempotency key came back with a different request."""
+
+    status = 409
 
 
 @dataclass
@@ -78,18 +86,25 @@ def idempotency_key(body: dict[str, Any]) -> str | None:
     return value.strip()
 
 
+def _without_key(body: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in body.items() if k not in ("idempotencyKey", "idempotency_key")}
+
+
 class JobStore:
     def __init__(self) -> None:
         self._jobs: dict[str, Job] = {}
         self._idempotency: dict[tuple[str, str], str] = {}
 
-    def find_idempotent(self, kind: str, key: str | None) -> Job | None:
+    def find_idempotent(self, kind: str, key: str | None, request: dict[str, Any]) -> Job | None:
         """Return the live job created earlier with ``key`` for ``kind``, if any."""
         if key is None:
             return None
         self._expire()
         job_id = self._idempotency.get((kind, key))
-        return self._jobs.get(job_id) if job_id else None
+        job = self._jobs.get(job_id) if job_id else None
+        if job and _without_key(job.request) != _without_key(request):
+            raise IdempotencyConflictError("idempotencyKey was already used for a different request")
+        return job
 
     def add(self, kind: str, request: dict[str, Any], prefix: str, key: str | None = None) -> Job:
         self._expire()
@@ -225,7 +240,7 @@ async def create_crawl(app: CompatASGIApp, body: dict[str, Any], base: str) -> t
     include = _patterns(body.get("includePaths"), "includePaths")
     exclude = _patterns(body.get("excludePaths"), "excludePaths")
     key = idempotency_key(body)
-    existing = app.jobs.find_idempotent("crawl", key)
+    existing = app.jobs.find_idempotent("crawl", key, body)
     if existing is not None:
         return 200, {"success": True, "id": existing.id, "url": f"{base}/{existing.id}"}
     job = app.jobs.add("crawl", body, "", key)
@@ -326,7 +341,7 @@ async def create_task_run(app: CompatASGIApp, body: dict[str, Any]) -> tuple[int
     query = _question(body.get("input"))
     app.require_search()
     key = idempotency_key(body)
-    existing = app.jobs.find_idempotent("task", key)
+    existing = app.jobs.find_idempotent("task", key, body)
     if existing is not None:
         return 200, _task_run(existing)
     job = app.jobs.add("task", body, "trun_", key)
@@ -376,7 +391,7 @@ async def create_research(app: CompatASGIApp, body: dict[str, Any]) -> tuple[int
     query = _question(body.get("input"))
     app.require_search()
     key = idempotency_key(body)
-    job = app.jobs.find_idempotent("research", key)
+    job = app.jobs.find_idempotent("research", key, body)
     if job is None:
         job = app.jobs.add("research", body, "", key)
         start(job, _research_work(app, query, body.get("include_domains"), body.get("exclude_domains")))

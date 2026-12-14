@@ -174,3 +174,29 @@ def test_crawl_path_filters_are_regular_expressions() -> None:
     assert _path_allowed("https://e.com/docs/a", [r"^/docs/"], [])
     assert not _path_allowed("https://e.com/blog/a", [r"^/docs/"], [])
     assert not _path_allowed("https://e.com/docs/private/x", [r"^/docs/"], [r"private"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("path", "body", "changed"),
+    [
+        ("/v2/crawl", {"url": "https://a.example.com"}, {"url": "https://b.example.com"}),
+        ("/v2/crawl", {"url": "https://a.example.com"}, {"limit": 2}),
+        ("/v1/tasks/runs", {"input": "one"}, {"input": "two"}),
+        ("/research", {"input": "one"}, {"input": "two"}),
+    ],
+)
+async def test_idempotency_key_reused_for_another_request_is_a_conflict(
+    path: str, body: dict[str, Any], changed: dict[str, Any]
+) -> None:
+    app = CompatASGIApp(search=_search, crawl=_crawl)
+    _, first = await _post(app, path, {**body, "idempotencyKey": "k"})
+    status, conflict = await _post(app, path, {**body, **changed, "idempotencyKey": "k"})
+    assert status == 409 and "idempotencyKey" in conflict["error"]
+    assert len(app.jobs._jobs) == 1
+
+    # The same request is a retry, also under the other spelling of the field.
+    status, retried = await _post(app, path, {**body, "idempotency_key": "k"})
+    id_field = next(name for name in ("id", "run_id", "request_id") if name in first)
+    assert status in (200, 201) and retried[id_field] == first[id_field]
+    await _settle(app)
