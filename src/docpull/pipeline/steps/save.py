@@ -272,7 +272,7 @@ class SaveStep:
             )
             logger.info("Wrote agent skill export: %s", skill_root)
         except OSError as e:
-            logger.error("Failed to write skill export to %s: %s", skill_root, e)
+            raise OSError(f"Failed to write skill export to {skill_root}: {e}") from e
 
     def _derive_description(self) -> str:
         """Derive a description from the first page's metadata."""

@@ -232,6 +232,9 @@ def run_monitor_cli(argv: list[str] | None = None) -> int:
                 console.print_json(data=payload)
             else:
                 for item in payload["monitors"]:
+                    if "error" in item:
+                        console.print(f"- {item['name']}: unreadable config: {escape(item['error'])}")
+                        continue
                     console.print(f"- {item['name']}: {item['pack_dir']} ({item['schedule']})")
             return 0
         if args.command == "report":
@@ -339,8 +342,19 @@ def list_monitors(*, state_dir: Path = DEFAULT_MONITOR_STATE_DIR) -> dict[str, A
     if root.exists():
         for config_path in sorted(root.glob("*/monitor.json")):
             try:
-                data = json.loads(config_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
+                data = _read_monitor_config(root, config_path.parent.name)
+            except (OSError, ValueError, MonitorError) as err:
+                monitors.append(
+                    {
+                        "name": config_path.parent.name,
+                        "pack_dir": None,
+                        "schedule": None,
+                        "dedupe_key": None,
+                        "paused": None,
+                        "path": str(config_path),
+                        "error": str(err),
+                    }
+                )
                 continue
             monitors.append(
                 {

@@ -3941,8 +3941,8 @@ def _index_run(
                     item.get("source_name"),
                     item.get("url"),
                     item.get("error"),
-                    item.get("reason"),
-                    item.get("code"),
+                    item.get("reason") or item.get("type"),
+                    item.get("code") or item.get("status_code"),
                 ),
             )
         for health in source_health:

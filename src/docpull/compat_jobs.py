@@ -247,6 +247,9 @@ async def create_crawl(app: CompatASGIApp, body: dict[str, Any], base: str) -> t
 
     async def work(job: Job) -> None:
         job.total = await app.crawl(url.strip(), limit, max(1, raw_depth), include, exclude, job.pages.append)
+        if job.pages and all(page.error for page in job.pages):
+            first = job.pages[0]
+            raise RuntimeError(f"No page could be fetched. {first.url}: {first.error}")
 
     start(job, work)
     return 200, {"success": True, "id": job.id, "url": f"{base}/{job.id}"}
@@ -280,6 +283,13 @@ def crawl_status(app: CompatASGIApp, job_id: str) -> tuple[int, dict[str, Any]]:
         "next": None,
         "data": data,
     }
+    errors = [
+        {"url": page.url, "error": page.error, "statusCode": page.status_code}
+        for page in job.pages
+        if page.error
+    ]
+    if errors:
+        payload["errors"] = errors
     if job.error:
         payload["error"] = job.error
     return 200, payload

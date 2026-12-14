@@ -49,7 +49,12 @@ def project_summary(root: Path) -> dict[str, Any]:
     run_dir = paths.runs / str(lock.get("run_id") or "")
     pages: dict[str, str] = {}
     documents = run_dir / "documents.jsonl"
-    if lock.get("run_id") and documents.exists():
+    if lock.get("run_id"):
+        if not documents.exists():
+            raise HubError(
+                f"The locked run {lock['run_id']} is missing; "
+                "run `docpull install --frozen` or `docpull sync` first"
+            )
         for line in documents.read_text(encoding="utf-8").split("\n"):
             if line.strip():
                 record = json.loads(line)
