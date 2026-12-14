@@ -167,11 +167,13 @@ docpull monitor hooks --project . --port 8787
 
 The receiver finds the project sources that own the URLs in the payload,
 refetches only those (`docpull update <names>`), and runs citation impact for
-`ci.citations`. Each request is logged to `.docpull/hooks.jsonl`. It binds to
-127.0.0.1; expose it through your own HTTPS proxy or tunnel.
+`ci.citations`. Each event is logged to `.docpull/hooks.jsonl`. The same body
+delivered again within five minutes of a successful refetch gets the first reply
+and is not processed twice. The receiver binds to 127.0.0.1; expose it through
+your own HTTPS proxy or tunnel.
 
 Set `DOCPULL_ALERT_WEBHOOK` to a Slack incoming webhook (or any HTTPS endpoint
-that accepts `{"text": ...}`) to get a message when a change leaves saved
+that accepts `{"text": ...}`) to get a message when a change newly leaves saved
 citations stale, contradicted or broken, when the refetch fails or loses pages,
 or when the citations cannot be checked. Changes that keep every citation valid
 send nothing.

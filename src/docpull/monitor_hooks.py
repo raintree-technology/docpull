@@ -14,6 +14,8 @@ to 127.0.0.1 by default; expose it through your own HTTPS proxy or tunnel.
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import hmac
 import json
 import logging
@@ -28,6 +30,11 @@ logger = logging.getLogger(__name__)
 
 MAX_BODY_BYTES = 1024 * 1024
 _URL_RE = re.compile(r"https://[^\s\"'<>]+")
+
+
+ALERT_STATUSES = ("stale", "contradicted", "broken")
+# Vendors redeliver an event they got no answer to in time.
+REPEAT_WINDOW_SECONDS = 300.0
 
 
 def payload_urls(payload: Any, limit: int = 200) -> list[str]:
@@ -100,6 +107,7 @@ def handle_hook(root: Path, payload: Any, *, vendor: str = "generic", sync: bool
     }
     if not sources or not sync:
         return report
+    before = _citation_statuses(project_root, config) if config.ci.citations else None
     try:
         run = update_project(sources, root=project_root)
     except ProjectError as err:
@@ -112,17 +120,30 @@ def handle_hook(root: Path, payload: Any, *, vendor: str = "generic", sync: bool
         try:
             impact = citation_impact([project_root / item for item in config.ci.citations], root=project_root)
             report["impact"] = impact["summary"]
+            if before is not None and len(before) == len(impact["items"]):
+                # Citations that were already damaged are not news about this change.
+                statuses = [item["status"] for item in impact["items"]]
+                news = [new for old, new in zip(before, statuses, strict=True) if new != old]
+                report["newly_damaged"] = {status: news.count(status) for status in ALERT_STATUSES}
         except ImpactError as err:
             report["impact_error"] = str(err)
     return report
 
 
-ALERT_STATUSES = ("stale", "contradicted", "broken")
+def _citation_statuses(project_root: Path, config: Any) -> list[str] | None:
+    """Status of each saved citation against the current lock, or None when it cannot be checked."""
+    from .impact import ImpactError, citation_impact
+
+    try:
+        impact = citation_impact([project_root / item for item in config.ci.citations], root=project_root)
+    except ImpactError:
+        return None
+    return [item["status"] for item in impact["items"]]
 
 
 def alert_text(report: dict[str, Any]) -> str | None:
     """One Slack-style message when a hook broke citations, failed or could not check; else None."""
-    impact = report.get("impact") or {}
+    impact = report.get("newly_damaged", report.get("impact")) or {}
     bad = {status: int(impact.get(status) or 0) for status in ALERT_STATUSES}
     vendor, status = report.get("vendor"), report.get("status")
     if status == "error":
@@ -186,8 +207,27 @@ def create_app(root: Path, token: str, *, log_path: Path | None = None, alert_ur
         except ValueError:
             return web.json_response({"error": "body must be JSON"}, status=400)
         vendor = request.query.get("vendor") or _guess_vendor(request)
-        import asyncio
+        key = hashlib.sha256(body).hexdigest()
+        task = deliveries.get(key)
+        if task is None:
+            task = deliveries[key] = asyncio.create_task(process(payload, vendor))
+            task.add_done_callback(lambda done: forget(key, done))
+        # Shielded: the vendor may hang up, and a redelivery may wait for the same work.
+        report, status = await asyncio.shield(task)
+        return web.json_response(report, status=status)
 
+    deliveries: dict[str, asyncio.Task[tuple[dict[str, Any], int]]] = {}
+    last_alert_failed = False
+
+    def forget(key: str, task: asyncio.Task[tuple[dict[str, Any], int]]) -> None:
+        """Keep a finished delivery for the repeat window; one that went wrong may be tried again."""
+        if not task.cancelled() and task.exception() is None and task.result()[0].get("status") == "success":
+            task.get_loop().call_later(REPEAT_WINDOW_SECONDS, deliveries.pop, key, None)
+        else:
+            deliveries.pop(key, None)
+
+    async def process(payload: Any, vendor: str) -> tuple[dict[str, Any], int]:
+        nonlocal last_alert_failed
         failed = False
         try:
             report = await asyncio.to_thread(handle_hook, root, payload, vendor=vendor)
@@ -201,17 +241,19 @@ def create_app(root: Path, token: str, *, log_path: Path | None = None, alert_ur
                 "error": f"{type(err).__name__}: {err}",
             }
         if alert_url:
+            if last_alert_failed:
+                # Nobody heard about the last damage, so alert on all of it again.
+                report.pop("newly_damaged", None)
             alert = await asyncio.to_thread(send_alert, alert_url, report)
             if alert is not None:
                 report["alert"] = alert
+                last_alert_failed = alert["status"] == "error"
         if log_path is not None:
             log_path.parent.mkdir(parents=True, exist_ok=True)
             with log_path.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(report) + "\n")
         # The vendor learns that it failed; the details stay in the log and the alert.
-        return web.json_response(
-            {"error": "hook failed"} if failed else report, status=500 if failed else 200
-        )
+        return ({"error": "hook failed"}, 500) if failed else (report, 200)
 
     app = web.Application(client_max_size=MAX_BODY_BYTES)
     app.router.add_post("/hooks/{token}", receive)
