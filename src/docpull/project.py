@@ -1615,11 +1615,7 @@ def remove_sources(
         )
         lock = _read_context_lock(paths.context_lock)
         if lock and lock.get("run_id"):
-            # Refuse before docpull.yaml changes when the remaining sources cannot be carried.
-            _carried_source_records(project_root, updated, [])
-        save_project_config(project_root, updated)
-        ensure_project_index(project_root, updated)
-        if lock and lock.get("run_id"):
+            # Saves docpull.yaml together with the new lock.
             run_payload = _sync_project_locked(
                 project_root=project_root,
                 source_name=None,
@@ -1628,9 +1624,13 @@ def remove_sources(
                 update_discovery=False,
                 source_names=[],
                 carry_forward=True,
+                edited_config=updated,
             )
-        elif lock:
-            _write_context_lock(project_root=project_root, config=updated, run_id=None)
+        else:
+            save_project_config(project_root, updated)
+            ensure_project_index(project_root, updated)
+            if lock:
+                _write_context_lock(project_root=project_root, config=updated, run_id=None)
     purged: list[str] = []
     if purge_cache:
         cache_root = paths.cache.resolve()
@@ -2070,8 +2070,9 @@ def _sync_project_locked(
     source_names: list[str] | None = None,
     carry_forward: bool = False,
     vectors: bool = False,
+    edited_config: ProjectConfig | None = None,
 ) -> dict[str, Any]:
-    config = load_project_config(project_root)
+    config = edited_config or load_project_config(project_root)
     if not config.sources and not carry_forward:
         raise ProjectError("Project has no sources. Add one with `docpull add URL`.")
     selection = source_names if source_names is not None else ([source_name] if source_name else None)
@@ -2081,11 +2082,11 @@ def _sync_project_locked(
     if carry_forward:
         carried_records, carried_health = _carried_source_records(project_root, config, selected)
     discovery_refresh_names = [source.name for source in selected if source.discover]
-    pending_config: ProjectConfig | None = None
+    # docpull.yaml is persisted only with a successful run, together with the lock.
+    pending_config = edited_config
     if not dry_run and (update_discovery or discovery_refresh_names):
         refresh_names = [source.name for source in selected] if update_discovery else discovery_refresh_names
         config = _refresh_project_discovery(project_root, config, source_names=refresh_names)
-        # docpull.yaml is persisted only with a successful run, together with the lock.
         pending_config = config
         selected = _selected_sources(config, selection)
     _validate_auth_ready(selected)
@@ -3387,9 +3388,9 @@ def _finalize_project_run(
         and all(item.get("status") in {"ok", "carried"} for item in source_health)
     )
     _write_json(run_dir / "run.json", run_payload)
-    # Refreshed discovery reaches docpull.yaml only with a successful run, written
-    # immediately before the lock so a failed sync leaves both untouched.
-    if usable and pending_config is not None:
+    # A changed config reaches docpull.yaml only with a successful run, written
+    # together with the lock so a failed command leaves both untouched.
+    if usable and pending_config is not None and not pin_lock:
         save_project_config(project_root, pending_config)
     # Dry, failed and scoped runs, and runs that could not refetch a source or a
     # locked page, keep the previous pin so it never loses pinned evidence.
@@ -3405,6 +3406,7 @@ def _finalize_project_run(
             records=records,
             vectors_status=vectors_status,
             embedding_model=query_config.embedding_model,
+            save_config=pending_config is not None,
         )
         run_payload["context_lock_hash"] = lock_payload.get("lock_hash")
         _write_json(run_dir / "run.json", run_payload)
@@ -4477,8 +4479,9 @@ def _write_context_lock(
     export: dict[str, Any] | None = None,
     vectors_status: dict[str, Any] | None = None,
     embedding_model: str | None = None,
+    save_config: bool = False,
 ) -> dict[str, Any]:
-    """Write the context lock.
+    """Write the context lock, and ``config`` to docpull.yaml when ``save_config`` is set.
 
     Passing ``vectors_status`` (a dict to fill) opts this write into building the
     embedding sidecar; the lock gains ``vectors`` only when one was built.
@@ -4556,6 +4559,10 @@ def _write_context_lock(
         payload["vectors"] = previous["vectors"]
     payload["lock_hash"] = _context_lock_hash(payload)
     _write_json(paths.context_lock, payload)
+    if save_config:
+        # Right after the lock, once everything that can be slow or fail is done. Were this
+        # write to fail, the same command run again would still finish the job.
+        save_project_config(project_root, config)
     if payload.get("artifact"):
         from .context_query import build_query_index
 
