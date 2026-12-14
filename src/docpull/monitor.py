@@ -8,6 +8,8 @@ import json
 import re
 import urllib.error
 import urllib.request
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -15,6 +17,7 @@ from urllib.parse import urlparse
 from rich.console import Console
 from rich.markup import escape
 
+from ._fileutil import file_lock
 from .local_workflows import LocalWorkflowError, audit_pack, refresh_pack
 from .pack_tools import PackToolError, _artifact_ref, _write_json, diff_packs
 from .run_outputs import RunOutputError, add_output_arguments, emit_run_outputs, post_webhook
@@ -362,12 +365,44 @@ def run_monitor_once(
     else ``changed`` or ``unchanged``. A failed cycle, or one whose alert could
     not be delivered, does not advance the baseline, so the next run diffs
     against the last fully verified snapshot and sends the alert again.
+    Overlapping cycles of one monitor wait for each other.
     """
     if slack_webhook:
         _validate_slack_webhook(slack_webhook)
         slack_webhook_supplied = True
     if webhook:
         _validate_slack_webhook(webhook, flag="--webhook")
+    _read_monitor_config(state_dir, name)  # an unknown monitor gets no lock file
+    with file_lock(_monitor_dir(state_dir, name) / ".run.lock"):
+        return _run_monitor_locked(
+            name,
+            state_dir=state_dir,
+            dry_run=dry_run,
+            github_issue_file=github_issue_file,
+            slack_webhook=slack_webhook,
+            slack_webhook_supplied=slack_webhook_supplied,
+            trigger=trigger,
+            slack_post=slack_post,
+            webhook=webhook,
+            webhook_secret_env=webhook_secret_env,
+            webhook_post=webhook_post,
+        )
+
+
+def _run_monitor_locked(
+    name: str,
+    *,
+    state_dir: Path,
+    dry_run: bool,
+    github_issue_file: Path | None,
+    slack_webhook: str | None,
+    slack_webhook_supplied: bool,
+    trigger: str,
+    slack_post: Any,
+    webhook: str | None,
+    webhook_secret_env: str | None,
+    webhook_post: Any,
+) -> dict[str, Any]:
     config = _read_monitor_config(state_dir, name)
     if config.get("paused"):
         raise MonitorError(f"Monitor is paused: {name}")
@@ -526,15 +561,15 @@ def run_monitor_once(
     }
     if refreshed and "error" in outcomes.values():
         sent = {channel: fingerprint for channel, status in outcomes.items() if status == "sent"}
-        current["delivered_fingerprints"] = {**delivered, **sent}
-        _write_json(_monitor_dir(state_dir, str(current["name"])) / "monitor.json", current)
+        with _monitor_config_edit(state_dir, name) as edited:
+            edited["delivered_fingerprints"] = {**delivered, **sent}
     elif refreshed:
-        current.pop("delivered_fingerprints", None)
-        current["baseline_pack_dir"] = str(refreshed_pack_dir.resolve())
-        current["last_checked_at"] = utc_now_iso()
-        if has_changes:
-            current["last_reported_fingerprint"] = fingerprint
-        _write_json(_monitor_dir(state_dir, str(current["name"])) / "monitor.json", current)
+        with _monitor_config_edit(state_dir, name) as edited:
+            edited.pop("delivered_fingerprints", None)
+            edited["baseline_pack_dir"] = str(refreshed_pack_dir.resolve())
+            edited["last_checked_at"] = utc_now_iso()
+            if has_changes:
+                edited["last_reported_fingerprint"] = fingerprint
     report_path = run_dir / "monitor.report.json"
     markdown_path = run_dir / "MONITOR_REPORT.md"
     _write_json(report_path, payload)
@@ -618,11 +653,10 @@ def set_monitor_paused(
     state_dir: Path = DEFAULT_MONITOR_STATE_DIR,
 ) -> dict[str, Any]:
     """Pause or unpause a local monitor config."""
-    config = _read_monitor_config(state_dir, name)
-    config["paused"] = paused
-    config["updated_at"] = utc_now_iso()
+    with _monitor_config_edit(state_dir, name) as config:
+        config["paused"] = paused
+        config["updated_at"] = utc_now_iso()
     path = _monitor_dir(state_dir, str(config["name"])) / "monitor.json"
-    _write_json(path, config)
     return {
         "schema_version": MONITOR_SCHEMA_VERSION,
         "generated_at": utc_now_iso(),
@@ -790,6 +824,20 @@ def _read_monitor_config(state_dir: Path, name: str) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise MonitorError(f"Invalid monitor config: {path}")
     return data
+
+
+@contextmanager
+def _monitor_config_edit(state_dir: Path, name: str) -> Iterator[dict[str, Any]]:
+    """Read monitor.json as it is now, let the caller change it, and save it, under a lock.
+
+    Not the run lock: a pause must not wait for a run to finish.
+    """
+    _read_monitor_config(state_dir, name)  # an unknown monitor gets no lock file
+    monitor_dir = _monitor_dir(state_dir, name)
+    with file_lock(monitor_dir / ".config.lock"):
+        config = _read_monitor_config(state_dir, name)
+        yield config
+        _write_json(monitor_dir / "monitor.json", config)
 
 
 def _empty_classifications(old_pack_dir: Path, new_pack_dir: Path) -> dict[str, Any]:
