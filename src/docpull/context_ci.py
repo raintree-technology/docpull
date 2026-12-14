@@ -13,6 +13,7 @@ from typing import Any, Literal
 from rich.console import Console
 from rich.markup import escape
 
+from ._fileutil import file_sha256
 from ._jsonutil import dict_value as _dict_value
 from ._jsonutil import list_value as _list_value
 from ._jsonutil import optional_int as _optional_int
@@ -486,14 +487,17 @@ def _project_without_run_report(target: dict[str, Any], thresholds: CIThresholds
 
 def _sidecar_gates(pack_dir: Path) -> list[dict[str, Any]]:
     current_count = len(_read_ndjson(pack_dir / "documents.ndjson"))
+    documents_sha256 = file_sha256(pack_dir / "documents.ndjson")
     manifest_count = _read_manifest_count(pack_dir)
     gates: list[dict[str, Any]] = []
-    gates.append(_sidecar_gate(pack_dir / "pack.score.json", current_count, manifest_count))
-    gates.append(_sidecar_gate(pack_dir / "pack.audit.json", current_count, manifest_count))
+    gates.append(_sidecar_gate(pack_dir / "pack.score.json", current_count, manifest_count, documents_sha256))
+    gates.append(_sidecar_gate(pack_dir / "pack.audit.json", current_count, manifest_count, documents_sha256))
     return gates
 
 
-def _sidecar_gate(path: Path, current_count: int, manifest_count: int | None) -> dict[str, Any]:
+def _sidecar_gate(
+    path: Path, current_count: int, manifest_count: int | None, documents_sha256: str
+) -> dict[str, Any]:
     name = f"{path.stem}_current"
     payload = _read_json(path, default=None)
     if not isinstance(payload, dict):
@@ -505,7 +509,10 @@ def _sidecar_gate(path: Path, current_count: int, manifest_count: int | None) ->
     stale_manifest = (
         manifest_count is not None and sidecar_doc_count is not None and sidecar_doc_count != manifest_count
     )
-    if stale or stale_manifest:
+    # Sidecars written before the hash was recorded are compared by count only.
+    sidecar_sha256 = summary.get("documents_sha256")
+    changed = sidecar_sha256 is not None and sidecar_sha256 != documents_sha256
+    if stale or stale_manifest or changed:
         return _gate(
             name,
             "fail",
@@ -515,6 +522,7 @@ def _sidecar_gate(path: Path, current_count: int, manifest_count: int | None) ->
                 "documents_ndjson_record_count": current_count,
                 "sidecar_document_count": sidecar_doc_count,
                 "manifest_document_count": manifest_count,
+                "documents_changed": changed,
             },
         )
     return _gate(name, "pass", f"{path.name} matches current corpus counts.")
@@ -1119,7 +1127,7 @@ def _org_policy_gates(target: dict[str, Any], thresholds: CIThresholds) -> list[
     records = []
     if documents is not None and documents.exists():
         records = [
-            json.loads(line) for line in documents.read_text(encoding="utf-8").splitlines() if line.strip()
+            json.loads(line) for line in documents.read_text(encoding="utf-8").split("\n") if line.strip()
         ]
     if not records:
         return [

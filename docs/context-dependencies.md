@@ -148,8 +148,10 @@ vendor, then runs the same metadata, AI opt-out, conversion and injection
 screening on the result. Markdown-only backends (Parallel, Tavily) skip page
 meta-robots checks because no HTML comes back. Spend is metered per page against
 `budget.maximum_paid_cost_usd`; once the next page would exceed it, the page
-fails with `budget_exhausted`. Vendor rate limits are recorded in the run's
-errors with `status_code` and `retry_after_seconds`.
+fails with `budget_exhausted`. A failed call counts as spent, because the vendor
+may bill it, unless the vendor could not be reached or refused it (HTTP 401, 402,
+403 or 429). Vendor rate limits are recorded in the run's errors with
+`status_code` and `retry_after_seconds`.
 
 Vendor fetchers work page by page, so use them with `single: true`, discovered
 URLs, or search sources rather than link crawls.
@@ -167,13 +169,16 @@ docpull monitor hooks --project . --port 8787
 
 The receiver finds the project sources that own the URLs in the payload,
 refetches only those (`docpull update <names>`), and runs citation impact for
-`ci.citations`. Each request is logged to `.docpull/hooks.jsonl`. It binds to
-127.0.0.1; expose it through your own HTTPS proxy or tunnel.
+`ci.citations`. Each event is logged to `.docpull/hooks.jsonl`. The same body
+delivered again within five minutes of a successful refetch gets the first reply
+and is not processed twice. The receiver binds to 127.0.0.1; expose it through
+your own HTTPS proxy or tunnel.
 
 Set `DOCPULL_ALERT_WEBHOOK` to a Slack incoming webhook (or any HTTPS endpoint
-that accepts `{"text": ...}`) to get a message when a change leaves saved
-citations stale, contradicted or broken, or when the refetch fails. Changes that
-keep every citation valid send nothing.
+that accepts `{"text": ...}`) to get a message when a change newly leaves saved
+citations stale, contradicted or broken, when the refetch fails or loses pages,
+or when the citations cannot be checked. Changes that keep every citation valid
+send nothing.
 
 ## Sharing locks across repos
 
@@ -191,6 +196,9 @@ A summary holds page URLs with their content hashes, claim digests
 go into the hub. The report lists pages that projects lock at different
 versions, claims whose values differ, and which saved outputs in which project
 cite each page.
+
+`publish` refuses to replace a summary that came from another repo, told apart by
+a digest of the git remote. Use `--name` when two repos share a project name.
 
 ## Social sources (opt-in)
 

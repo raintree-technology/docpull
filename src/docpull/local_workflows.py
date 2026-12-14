@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 from rich.console import Console
 from rich.markup import escape
 
-from .models.config import ContentFilterConfig, DocpullConfig, ProfileName
+from .models.config import ContentFilterConfig, DocpullConfig, OutputConfig, ProfileName
 from .models.document import DocumentRecord
 from .models.run import RunIdentity
 from .pack_tools import (
@@ -213,7 +213,13 @@ def refresh_pack(
         remote_document_backend=remote_document_backend,
     )
     fetch_result = asyncio.run(
-        _fetch_urls_to_pack(urls, refreshed_dir, old_pack_metadata, content_filter=content_filter)
+        _fetch_urls_to_pack(
+            urls,
+            refreshed_dir,
+            old_pack_metadata,
+            content_filter=content_filter,
+            old_contents={str(record.get("content") or "") for record in records},
+        )
     )
     diff_payload = (
         diff_packs(pack_dir, refreshed_dir)
@@ -270,13 +276,25 @@ def refresh_pack(
     return payload
 
 
+_CRAWL_TIME_RE = re.compile(r'\A(---\n(?:(?!---\n).*\n)*?)crawled_at: "[^"\n]*"\n')
+
+
+def _without_crawl_time(content: str) -> str:
+    """Drop the ``crawled_at`` line from a page's YAML front matter."""
+    return _CRAWL_TIME_RE.sub(r"\1", content, count=1)
+
+
 async def _fetch_urls_to_pack(
     urls: list[str],
     output_dir: Path,
     old_pack_metadata: dict[str, Any],
     *,
     content_filter: ContentFilterConfig | None = None,
+    old_contents: set[str] | None = None,
 ) -> dict[str, Any]:
+    # Refetch in the pack's own shape, or front matter alone makes every page look changed.
+    old_by_body = {_without_crawl_time(content): content for content in old_contents or ()}
+    has_front_matter = any(body != content for body, content in old_by_body.items())
     records: list[DocumentRecord] = []
     source_entries: list[dict[str, Any]] = []
     errors: list[dict[str, Any]] = []
@@ -285,6 +303,7 @@ async def _fetch_urls_to_pack(
         url=urls[0],
         profile=ProfileName.CUSTOM,
         content_filter=content_filter or ContentFilterConfig(),
+        output=OutputConfig(format="markdown" if has_front_matter else "ndjson"),
     )
     run_identity = RunIdentity.from_config(fetch_config)
 
@@ -301,6 +320,8 @@ async def _fetch_urls_to_pack(
             if not content.strip():
                 skips.append({"url": url, "reason": "empty content"})
                 continue
+            # A page that differs only in its fetch time keeps its old text, and so its hash.
+            content = old_by_body.get(_without_crawl_time(content), content)
             record = DocumentRecord.from_page(
                 url=url,
                 title=ctx.title,

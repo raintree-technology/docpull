@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -9,7 +10,7 @@ import pytest
 from aiohttp import web
 
 from docpull import fetch_backends
-from docpull.fetch_backends import BackendPage, FetchBackendError, check_backend_ready, fetch_page
+from docpull.fetch_backends import BackendPage, FetchBackendError, check_backend_ready, fetch_page, page_cost
 
 HTML = (
     "<html><head><title>T</title></head><body><main><h1>Plan</h1>"
@@ -229,3 +230,52 @@ async def test_markdown_only_backend_skips_html_conversion(
         ctx = await fetcher.fetch_one("https://example.com/limits", save=False)
     assert ctx.extraction_info["method"] == "fetch_backend"
     assert ctx.markdown and "100 requests per minute" in ctx.markdown
+
+
+def _paid_step(monkeypatch: pytest.MonkeyPatch, fetch: Any, *, pages: int) -> Any:
+    from docpull.pipeline.steps import backend_fetch
+
+    monkeypatch.setattr(backend_fetch, "fetch_page", fetch)
+    return backend_fetch.BackendFetchStep(backend="firecrawl", budget_usd=pages * page_cost("firecrawl"))
+
+
+async def _fetch_pages(step: Any, count: int, *, together: bool) -> list[Any]:
+    from docpull.pipeline.base import PageContext
+
+    calls = [
+        step.execute(PageContext(url=f"https://a.example.com/{n}", output_path=Path("x")))
+        for n in range(count)
+    ]
+    return list(await asyncio.gather(*calls)) if together else [await call for call in calls]
+
+
+@pytest.mark.asyncio
+async def test_parallel_pages_stay_inside_the_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+
+    async def fetch(_backend: str, url: str, **_: Any) -> BackendPage:
+        calls.append(url)
+        await asyncio.sleep(0.01)
+        return BackendPage(url=url, markdown="# Hi")
+
+    pages = await _fetch_pages(_paid_step(monkeypatch, fetch, pages=2), 10, together=True)
+    assert len(calls) == 2
+    assert sum(str(p.error).startswith("budget_exhausted") for p in pages) == 8
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("status_code", "calls_made"), [(None, 2), (500, 2), (401, 5), (429, 5)])
+async def test_failed_paid_calls_count_unless_the_vendor_refused_them(
+    monkeypatch: pytest.MonkeyPatch, status_code: int | None, calls_made: int
+) -> None:
+    """A timeout or a 500 may still be billed; a refused key or a rate limit is not."""
+    calls: list[str] = []
+
+    async def fetch(_backend: str, url: str, **_: Any) -> BackendPage:
+        calls.append(url)
+        raise FetchBackendError("failed", status_code=status_code)
+
+    step = _paid_step(monkeypatch, fetch, pages=2)
+    await _fetch_pages(step, 5, together=False)
+    assert len(calls) == calls_made
+    assert step.spend.calls == (2 if calls_made == 2 else 0)

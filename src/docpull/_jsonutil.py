@@ -54,7 +54,7 @@ def read_ndjson(path: Path, *, error: type[Exception]) -> list[dict[str, Any]]:
     if not path.exists():
         raise error(f"Missing required file: {path}")
     records: list[dict[str, Any]] = []
-    for index, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+    for index, line in enumerate(path.read_text(encoding="utf-8").split("\n"), start=1):
         if not line.strip():
             continue
         try:

@@ -15,10 +15,12 @@ import asyncio
 import json
 import logging
 import os
+import re
 import shutil
 import time
 import uuid
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -217,7 +219,8 @@ def _lock_path(docs_dir: Path, source: str) -> Path:
 def _swap_in_staging(staging: Path, target_dir: Path) -> None:
     """Replace ``target_dir`` with ``staging`` so pages removed upstream
     don't survive a refresh. The old tree is renamed aside first, so the
-    window with no ``target_dir`` is two renames long."""
+    window with no ``target_dir`` is two renames long. ``_undo_killed_swap``
+    repairs a process killed inside it."""
     old: Path | None = None
     if target_dir.exists():
         old = target_dir.with_name(f".{target_dir.name}.old-{uuid.uuid4().hex}")
@@ -230,6 +233,18 @@ def _swap_in_staging(staging: Path, target_dir: Path) -> None:
         raise
     if old is not None:
         shutil.rmtree(old, ignore_errors=True)
+
+
+def _undo_killed_swap(target_dir: Path) -> None:
+    """Put back docs that a killed swap left renamed aside, and delete what
+    killed crawls left behind. Call with the source's file lock held."""
+    leftover = re.compile(rf"\.{re.escape(target_dir.name)}\.(old|staging)-[0-9a-f]{{32}}")
+    for path in list(target_dir.parent.iterdir()):
+        match = leftover.fullmatch(path.name)
+        if match and match[1] == "old" and not target_dir.exists():
+            os.replace(path, target_dir)
+        elif match:
+            shutil.rmtree(path, ignore_errors=True)
 
 
 # Profiles the MCP server exposes. CUSTOM is intentionally excluded — it is
@@ -353,6 +368,7 @@ async def ensure_docs(
             acquire.add_done_callback(_release)
             raise
         try:
+            _undo_killed_swap(target_dir)
             if not force or meta_mtime() != mtime_before:
                 hit = cached_result()
                 if hit is not None:
@@ -387,7 +403,8 @@ async def _crawl_source(
     Staging means a refresh drops pages deleted upstream and readers never
     see a half-written tree. Any interruption (exception, cancellation,
     KeyboardInterrupt) keeps the previous tree and writes a partial meta so
-    the cache is treated as stale.
+    the cache is treated as stale. So does a refresh that lost pages to an
+    outage: more than a tenth failed or were refused, and fewer remain.
     """
     profile_name = profile_enum.value
     staging = docs_dir / f".{source}.staging-{uuid.uuid4().hex}"
@@ -398,6 +415,7 @@ async def _crawl_source(
         output=OutputConfig(directory=staging),
     )
     fetched = 0
+    refused = 0
     completed = False
     try:
         async with _fetcher_class()(config) as fetcher:
@@ -406,8 +424,27 @@ async def _crawl_source(
                     fetched += 1
                     if on_progress is not None:
                         await on_progress(fetched, max_pages)
+                elif event.type.value == "fetch_skipped":
+                    status_code = getattr(event, "status_code", None) or 0
+                    # 404 and 410 mean the page is gone, not that the site is in trouble.
+                    refused += 400 <= status_code < 500 and status_code not in (404, 410)
             stats = fetcher.stats
         staging.mkdir(parents=True, exist_ok=True)
+        before, after = (sum(1 for _ in tree.rglob("*.md")) for tree in (target_dir, staging))
+        failed = stats.pages_failed + refused
+        if after < before and (not after or failed * 10 > after + failed):
+            return ToolResult(
+                f"Kept the previous {before} files of {source} at {target_dir}: the refresh got only "
+                f"{after} ({stats.pages_skipped} skipped, {stats.pages_failed} failed). Try again later.",
+                data={
+                    "source": source,
+                    "cached": True,
+                    "pages_fetched": stats.pages_fetched,
+                    "pages_skipped": stats.pages_skipped,
+                    "pages_failed": stats.pages_failed,
+                    "target_dir": str(target_dir),
+                },
+            )
         _swap_in_staging(staging, target_dir)
         page_count = sum(1 for _ in target_dir.rglob("*.md"))
         _write_meta(
@@ -1022,10 +1059,13 @@ def _user_sources_path(config_dir: Path | None = None) -> Path:
 
 
 def _write_user_sources(path: Path, entries: dict[str, dict[str, Any]]) -> None:
-    """Atomic write of the user sources.yaml. Last writer wins — there is
-    no cross-process lock; that's fine for the single-process MCP server
-    but worth knowing if anyone else is editing the file by hand."""
+    """Atomic write of the user sources.yaml. Hold ``_user_sources_lock`` from
+    the read on: every MCP client runs its own server against this file."""
     atomic_write_text(path, yaml.safe_dump({"sources": entries}, sort_keys=True))
+
+
+def _user_sources_lock(path: Path) -> AbstractContextManager[None]:
+    return file_lock(path.with_name(f".{path.name}.lock"))
 
 
 def _read_user_sources_raw(path: Path) -> dict[str, dict[str, Any]]:
@@ -1091,13 +1131,6 @@ def add_source(
             is_error=True,
         )
 
-    path = _user_sources_path(config_dir)
-    try:
-        existing = _read_user_sources_raw(path)
-    except ValueError as err:
-        return ToolResult(str(err), is_error=True)
-    replaced = name in existing
-
     entry: dict[str, Any] = {"url": url}
     if description is not None:
         entry["description"] = description
@@ -1106,8 +1139,15 @@ def add_source(
     if max_pages is not None:
         entry["max_pages"] = max_pages
 
-    existing[name] = entry
-    _write_user_sources(path, existing)
+    path = _user_sources_path(config_dir)
+    with _user_sources_lock(path):
+        try:
+            existing = _read_user_sources_raw(path)
+        except ValueError as err:
+            return ToolResult(str(err), is_error=True)
+        replaced = name in existing
+        existing[name] = entry
+        _write_user_sources(path, existing)
 
     verb = "Updated" if replaced else "Added"
     note = " (overrides builtin)" if is_builtin else ""
@@ -1149,14 +1189,15 @@ def remove_source(
         )
 
     path = _user_sources_path(config_dir)
-    try:
-        existing = _read_user_sources_raw(path)
-    except ValueError as err:
-        return ToolResult(str(err), is_error=True)
-    removed = name in existing
-    if removed:
-        del existing[name]
-        _write_user_sources(path, existing)
+    with _user_sources_lock(path):
+        try:
+            existing = _read_user_sources_raw(path)
+        except ValueError as err:
+            return ToolResult(str(err), is_error=True)
+        removed = name in existing
+        if removed:
+            del existing[name]
+            _write_user_sources(path, existing)
 
     cache_deleted = False
     cache_dir = (docs_dir or default_docs_dir()) / name

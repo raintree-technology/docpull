@@ -6,7 +6,8 @@ summary to ``<hub>/projects/<project>.json``:
 
 - page URLs with the content hash each locked,
 - claim digests (``claim_id`` to ``value_key``; no values or text),
-- the reliance index (which saved outputs cite which claims and pages).
+- the reliance index (which saved outputs cite which claims and pages),
+- a digest of the repo it came from, so another repo cannot replace it.
 
 ``docpull hub report`` reads every published project and lists pages that
 several projects lock at different versions, claims they disagree on, and
@@ -17,8 +18,11 @@ page text is copied into the hub.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import platform
 import re
+import subprocess  # nosec B404
 import sys
 from pathlib import Path
 from typing import Any
@@ -45,8 +49,13 @@ def project_summary(root: Path) -> dict[str, Any]:
     run_dir = paths.runs / str(lock.get("run_id") or "")
     pages: dict[str, str] = {}
     documents = run_dir / "documents.jsonl"
-    if lock.get("run_id") and documents.exists():
-        for line in documents.read_text(encoding="utf-8").splitlines():
+    if lock.get("run_id"):
+        if not documents.exists():
+            raise HubError(
+                f"The locked run {lock['run_id']} is missing; "
+                "run `docpull install --frozen` or `docpull sync` first"
+            )
+        for line in documents.read_text(encoding="utf-8").split("\n"):
             if line.strip():
                 record = json.loads(line)
                 if record.get("url"):
@@ -54,7 +63,7 @@ def project_summary(root: Path) -> dict[str, Any]:
     claims: dict[str, str] = {}
     claims_file = run_dir / "claims.jsonl"
     if lock.get("run_id") and claims_file.exists():
-        for line in claims_file.read_text(encoding="utf-8").splitlines():
+        for line in claims_file.read_text(encoding="utf-8").split("\n"):
             if line.strip():
                 claim = json.loads(line)
                 claims[str(claim["claim_id"])] = str(claim["value_key"])
@@ -75,13 +84,53 @@ def project_summary(root: Path) -> dict[str, Any]:
     }
 
 
+def _origin(root: Path) -> str:
+    """Digest that is the same in every checkout of one project: its git remote and folder in the repo.
+
+    Without a remote it is this machine and folder.
+    """
+
+    def git(*args: str) -> str:
+        try:
+            done = subprocess.run(  # nosec B603, B607
+                ["git", "-C", str(root), *args], check=False, capture_output=True, text=True
+            )
+        except OSError:
+            return ""
+        return done.stdout.strip()
+
+    remote = git("config", "--get", "remote.origin.url")
+    if remote:
+        # git@host:owner/repo.git, ssh://git@host/owner/repo and https://host/owner/repo are one repo.
+        host_and_path = re.sub(r"^(\w+://)?([^@/]+@)?", "", remote).replace(":", "/", 1)
+        identity = (
+            f"{host_and_path.rstrip('/').removesuffix('.git').lower()}#{git('rev-parse', '--show-prefix')}"
+        )
+    else:
+        identity = f"{platform.node()}:{root.resolve()}"
+    return hashlib.sha256(identity.encode("utf-8")).hexdigest()
+
+
 def publish(root: Path, hub: Path, *, name: str | None = None) -> Path:
+    """Write the project's summary into ``hub``; refuse to replace one from another repo."""
     summary = project_summary(root)
+    summary["origin"] = _origin(root)
     if name:
         summary["project"] = name
     slug = _SAFE_NAME.sub("-", str(summary["project"])).strip("-.") or "project"
     target = hub / "projects" / f"{slug}.json"
     target.parent.mkdir(parents=True, exist_ok=True)
+    if target.exists():
+        try:
+            published = json.loads(target.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            published = None  # unreadable: nothing to protect
+        owner = published.get("origin") if isinstance(published, dict) else None
+        if owner and owner != summary["origin"]:
+            raise HubError(
+                f"{target} was published from another repo. Pass --name to publish under another name, "
+                "or delete that file if this project moved"
+            )
     target.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return target
 

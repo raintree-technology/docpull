@@ -4,12 +4,18 @@ from __future__ import annotations
 
 import logging
 
+import aiohttp
+
 from ...accounting import current_spend
 from ...fetch_backends import FetchBackendError, fetch_page, page_cost
 from ...models.events import EventType, FetchEvent
 from ..base import EventEmitter, PageContext
 
 logger = logging.getLogger(__name__)
+
+
+# Refused before the vendor did any work: bad key, no credit, rate limit.
+_UNBILLED_STATUS_CODES = {401, 402, 403, 429}
 
 
 class BackendFetchStep:
@@ -37,16 +43,21 @@ class BackendFetchStep:
             if emit:
                 emit(FetchEvent(type=EventType.FETCH_FAILED, url=ctx.url, error=ctx.error))
             return ctx
+        # Counted before the call, so pages fetched in parallel cannot overspend.
+        self.spend.add(cost)
         try:
             page = await fetch_page(self.backend, ctx.url)
         except FetchBackendError as err:
+            if err.status_code in _UNBILLED_STATUS_CODES or isinstance(
+                err.__cause__, aiohttp.ClientConnectorError
+            ):
+                self.spend.refund(cost)
             ctx.status_code = err.status_code
             ctx.retry_after_seconds = err.retry_after
             ctx.mark_failed(str(err))
             if emit:
                 emit(FetchEvent(type=EventType.FETCH_FAILED, url=ctx.url, error=ctx.error))
             return ctx
-        self.spend.add(cost)
         self.pages += 1
         ctx.status_code = 200
         ctx.metadata["fetch_backend"] = {"name": self.backend, "estimated_cost_usd": cost}

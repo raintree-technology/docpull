@@ -358,6 +358,10 @@ def install_recipe(recipe: Recipe, root: Path | None = None) -> dict[str, Any]:
         sources = [source.project_source() for source in recipe.sources]
         with _config_edit_lock(project_root):
             config = load_project_config(project_root)
+            lock = _read_context_lock(project_paths(project_root).context_lock) or {}
+            locked = {item.get("name") for item in lock.get("sources") or []}
+            # An earlier install whose sync failed left these here, not yet locked: carry on from there.
+            sources = [s for s in sources if s not in config.sources or s.name in locked]
             names = {source.name for source in config.sources}
             urls = {source.url for source in config.sources}
             clashes = [s.name for s in sources if s.name in names or s.url in urls]

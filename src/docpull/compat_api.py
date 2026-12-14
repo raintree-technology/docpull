@@ -130,8 +130,10 @@ class CompatASGIApp:
             try:
                 body = await _read_body(receive) if method == "POST" else {}
                 status, payload = await _dispatch_job(self, method, path, body, scope, flavor)
-            except (CompatRequestError, JobRequestError) as err:
+            except CompatRequestError as err:
                 status, payload = 400, {"error": str(err)}
+            except JobRequestError as err:
+                status, payload = err.status, {"error": str(err)}
             except SearchUnavailableError as err:
                 status, payload = 501, {"error": str(err)}
             await _json_response(send, status, payload)

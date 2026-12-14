@@ -561,7 +561,7 @@ def pages_from_local_pack(value: str | Path) -> list[PageSnapshot] | None:
     website_metadata_by_identity: dict[tuple[str, str], dict[str, Any]] = {}
     records_path = path.resolve() / "documents.ndjson"
     if records_path.is_file():
-        for line in records_path.read_text(encoding="utf-8").splitlines():
+        for line in records_path.read_text(encoding="utf-8").split("\n"):
             if not line.strip():
                 continue
             try:

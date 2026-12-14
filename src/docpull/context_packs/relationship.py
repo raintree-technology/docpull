@@ -378,7 +378,7 @@ def _pages_from_path(path: Path) -> list[PageSnapshot]:
     if not records_path.exists() or not records_path.is_file():
         return []
     pages: list[PageSnapshot] = []
-    for line in records_path.read_text(encoding="utf-8").splitlines():
+    for line in records_path.read_text(encoding="utf-8").split("\n"):
         if not line.strip():
             continue
         try:

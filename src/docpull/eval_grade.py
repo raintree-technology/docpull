@@ -1290,7 +1290,7 @@ def _stable_id(*parts: str) -> str:
 def _line_count(path: Path) -> int:
     if not path.exists():
         return 0
-    return sum(1 for line in path.read_text(encoding="utf-8").splitlines() if line.strip())
+    return sum(1 for line in path.read_text(encoding="utf-8").split("\n") if line.strip())
 
 
 def _clean_text(value: str) -> str:
@@ -1333,7 +1333,7 @@ def _read_jsonl(path: Path | None) -> list[dict[str, Any]]:
     if not path.exists():
         raise EvalGradeError(f"Missing required JSONL file: {path}")
     records: list[dict[str, Any]] = []
-    for index, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+    for index, line in enumerate(path.read_text(encoding="utf-8").split("\n"), start=1):
         if not line.strip():
             continue
         try:

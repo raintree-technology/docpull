@@ -32,11 +32,11 @@ from pydantic import BaseModel, Field, ValidationError, field_validator, model_v
 from rich.console import Console
 from rich.markup import escape
 
-from ._fileutil import atomic_write_text, file_lock
+from ._fileutil import atomic_write_text, file_lock, replace_keeping_mode
 from ._jsonutil import dict_value as _dict_value
 from ._jsonutil import read_json, write_json
 from ._jsonutil import stable_id as _stable_id
-from .accounting import RunAccounting, shared_spend
+from .accounting import RunAccounting, current_spend, shared_spend
 from .context_aliases import context_alias_for_url, get_context_alias, list_context_aliases
 from .conversion.chunking import TokenCounter, chunk_markdown
 from .exports import export_pack
@@ -1224,23 +1224,48 @@ def add_source(
         discover = True
         url = url or search_page_url(search)
         name = name or _unique_source_name(config.sources, "search-" + _slug(str(search["query"]))[:40])
+    source = _new_source(
+        project_root,
+        config,
+        name=name or _unique_source_name(config.sources, _source_name_from_url(url)),
+        url=url,
+        source_type=source_type,
+        discover=discover,
+        auth=auth,
+        single=single,
+        max_pages=max_pages,
+        remote_documents=remote_documents,
+        remote_document_backend=remote_document_backend,
+        languages=languages or [],
+        render=render,
+        stale_after=stale_after,
+        max_content_age=max_content_age,
+        search=search,
+    )
+    return {
+        "schema_version": PROJECT_SCHEMA_VERSION,
+        "project": _save_new_sources(project_root, [source]).name,
+        "source": source.model_dump(mode="json"),
+    }
+
+
+def _new_source(
+    project_root: Path,
+    config: ProjectConfig,
+    *,
+    source_type: str,
+    discover: bool,
+    auth: ProjectSourceAuth | dict[str, Any] | None,
+    **fields: Any,
+) -> ProjectSource:
+    """Validate a source against ``config`` and discover its pages, without saving it."""
     try:
         source = ProjectSource.model_validate(
             {
-                "name": name or _unique_source_name(config.sources, _source_name_from_url(url)),
-                "url": url,
+                **fields,
                 "type": _source_type(source_type),
                 "discover": discover,
                 "auth": ProjectSourceAuth.model_validate(auth) if auth else None,
-                "single": single,
-                "max_pages": max_pages,
-                "remote_documents": remote_documents,
-                "remote_document_backend": remote_document_backend,
-                "languages": languages or [],
-                "render": render,
-                "stale_after": stale_after,
-                "max_content_age": max_content_age,
-                "search": search,
             }
         )
     except ValidationError as err:
@@ -1251,16 +1276,18 @@ def add_source(
     if discover:
         updated = _refresh_project_discovery(project_root, updated, source_names=[source.name])
         source = next(item for item in updated.sources if item.name == source.name)
+    return source
+
+
+def _save_new_sources(project_root: Path, sources: list[ProjectSource]) -> ProjectConfig:
     with _config_edit_lock(project_root):
         # Discovery can take minutes; add to what docpull.yaml holds now, not before it.
-        updated = _with_new_source(load_project_config(project_root), source)
-        save_project_config(project_root, updated)
-        ensure_project_index(project_root, updated)
-    return {
-        "schema_version": PROJECT_SCHEMA_VERSION,
-        "project": updated.name,
-        "source": source.model_dump(mode="json"),
-    }
+        config = load_project_config(project_root)
+        for source in sources:
+            config = _with_new_source(config, source)
+        save_project_config(project_root, config)
+        ensure_project_index(project_root, config)
+    return config
 
 
 def _config_edit_lock(project_root: Path) -> contextlib.AbstractContextManager[None]:
@@ -1293,7 +1320,7 @@ def add_sources(
     stale_after: str | None = None,
     max_content_age: str | None = None,
 ) -> dict[str, Any]:
-    """Add one or more URL or alias sources to a project."""
+    """Add one or more URL or alias sources to a project: all of them, or none if one is refused."""
 
     if not values:
         raise ProjectError("At least one source or alias is required")
@@ -1302,46 +1329,38 @@ def add_sources(
     if len(values) > 1 and auth:
         raise ProjectError("--auth can only be used when adding one source")
     project_root = find_project_root(root or Path.cwd())
+    config = load_project_config(project_root)
+    sources: list[ProjectSource] = []
     added: list[dict[str, Any]] = []
-    for value in values:
-        spec = _resolve_source_input(value, source_type=source_type)
+    for spec in [_resolve_source_input(value, source_type=source_type) for value in values]:
         if discover and spec["type"] in TYPED_PROJECT_SOURCE_TYPES:
             raise ProjectError(
                 "Typed project sources do not support --discover; sync reads the source directly."
             )
         if spec["alias"] and auth:
             raise ProjectError("Bundled aliases cannot define auth; add the resolved URL explicitly")
-        payload = add_source(
-            str(spec["url"]),
+        source = _new_source(
+            project_root,
+            config,
             name=name or str(spec["name"]),
+            url=str(spec["url"]),
             source_type=source_type if source_type != "auto" or not spec["type"] else str(spec["type"]),
             discover=(discover if not spec["alias"] else False),
             auth=auth,
-            root=project_root,
             single=single,
             max_pages=max_pages,
             remote_documents=remote_documents,
             remote_document_backend=remote_document_backend,
-            languages=languages,
+            languages=languages or [],
             render=render,
             stale_after=stale_after,
             max_content_age=max_content_age,
         )
         if spec["alias"] and (discover or bool(spec["discover"])):
-            with _config_edit_lock(project_root):
-                config = load_project_config(project_root)
-                updated_sources = [
-                    source.model_copy(update={"discover": True})
-                    if source.name == payload["source"]["name"]
-                    else source
-                    for source in config.sources
-                ]
-                updated_config = config.model_copy(update={"sources": updated_sources})
-                save_project_config(project_root, updated_config)
-                ensure_project_index(project_root, updated_config)
-        source_payload = dict(payload["source"])
-        if spec["alias"] and (discover or bool(spec["discover"])):
-            source_payload["discover"] = True
+            source = source.model_copy(update={"discover": True})
+        config = _with_new_source(config, source)
+        sources.append(source)
+        source_payload = source.model_dump(mode="json")
         if spec["alias"]:
             source_payload["alias"] = spec["alias"]
             source_payload["alias_title"] = spec["title"]
@@ -1350,7 +1369,7 @@ def add_sources(
         added.append(source_payload)
     return {
         "schema_version": PROJECT_SCHEMA_VERSION,
-        "project": load_project_config(project_root).name,
+        "project": _save_new_sources(project_root, sources).name,
         "sources": added,
     }
 
@@ -1386,11 +1405,15 @@ def install_project(
     if existing_lock:
         _validate_context_lock(config, existing_lock)
     ensure_project_index(project_root, config)
-    payload = existing_lock or _write_context_lock(
-        project_root=project_root,
-        config=config,
-        run_id=_latest_run_id(project_root),
-    )
+    payload = existing_lock
+    if not payload:
+        with file_lock(paths.state / _SYNC_LOCK_FILENAME):
+            # A sync may have written the lock since the first read.
+            payload = _read_context_lock(paths.context_lock) or _write_context_lock(
+                project_root=project_root,
+                config=config,
+                run_id=None if sync else _newest_complete_run_id(project_root, config),
+            )
     sync_payload: dict[str, Any] | None = None
     if sync:
         sync_payload = sync_project(root=project_root)
@@ -1459,7 +1482,9 @@ def _install_frozen_project(
                 expected_run = dict(run)
                 actual_run.pop("context_lock_hash", None)
                 expected_run.pop("context_lock_hash", None)
-                if actual_run != expected_run or run_fingerprints(run_dir) != run_fingerprints(staged):
+                # diff, review and ci add their reports to the run folder, so it may hold more files.
+                missing_or_changed = run_fingerprints(staged).items() - run_fingerprints(run_dir).items()
+                if actual_run != expected_run or missing_or_changed:
                     raise ProjectError(f"Existing run differs from frozen artifact: {run_id}")
             else:
                 # Validation finishes before any project state is created or changed.
@@ -1515,7 +1540,7 @@ def context_dependency_status(*, root: Path | None = None) -> dict[str, Any]:
         "source_count": len(config.sources),
         "sources": sources,
         "lockfile": str(paths.context_lock),
-        "lock_status": _context_lock_status(config, lock),
+        "lock_status": _context_lock_status(project_root, config, lock),
         "lock_hash": lock.get("lock_hash") if isinstance(lock, dict) else None,
         "last_run_id": latest,
         "last_run_status": latest_run.get("status") if latest_run else None,
@@ -1611,11 +1636,7 @@ def remove_sources(
         )
         lock = _read_context_lock(paths.context_lock)
         if lock and lock.get("run_id"):
-            # Refuse before docpull.yaml changes when the remaining sources cannot be carried.
-            _carried_source_records(project_root, updated, [])
-        save_project_config(project_root, updated)
-        ensure_project_index(project_root, updated)
-        if lock and lock.get("run_id"):
+            # Saves docpull.yaml together with the new lock.
             run_payload = _sync_project_locked(
                 project_root=project_root,
                 source_name=None,
@@ -1624,9 +1645,13 @@ def remove_sources(
                 update_discovery=False,
                 source_names=[],
                 carry_forward=True,
+                edited_config=updated,
             )
-        elif lock:
-            _write_context_lock(project_root=project_root, config=updated, run_id=None)
+        else:
+            save_project_config(project_root, updated)
+            ensure_project_index(project_root, updated)
+            if lock:
+                _write_context_lock(project_root=project_root, config=updated, run_id=None)
     purged: list[str] = []
     if purge_cache:
         cache_root = paths.cache.resolve()
@@ -2050,6 +2075,12 @@ def run_outdated_cli(argv: list[str] | None = None) -> int:
     return 1 if any(item["status"] in attention for item in payload["sources"]) else 0
 
 
+def _is_refusal(skip: dict[str, Any]) -> bool:
+    """True for a 4xx that does not say the page is gone; 404 and 410 mean it was removed."""
+    status_code = _safe_int(skip.get("status_code"))
+    return 400 <= status_code < 500 and status_code not in (404, 410)
+
+
 def _sync_project_locked(
     *,
     project_root: Path,
@@ -2060,8 +2091,9 @@ def _sync_project_locked(
     source_names: list[str] | None = None,
     carry_forward: bool = False,
     vectors: bool = False,
+    edited_config: ProjectConfig | None = None,
 ) -> dict[str, Any]:
-    config = load_project_config(project_root)
+    config = edited_config or load_project_config(project_root)
     if not config.sources and not carry_forward:
         raise ProjectError("Project has no sources. Add one with `docpull add URL`.")
     selection = source_names if source_names is not None else ([source_name] if source_name else None)
@@ -2071,11 +2103,11 @@ def _sync_project_locked(
     if carry_forward:
         carried_records, carried_health = _carried_source_records(project_root, config, selected)
     discovery_refresh_names = [source.name for source in selected if source.discover]
-    pending_config: ProjectConfig | None = None
+    # docpull.yaml is persisted only with a successful run, together with the lock.
+    pending_config = edited_config
     if not dry_run and (update_discovery or discovery_refresh_names):
         refresh_names = [source.name for source in selected] if update_discovery else discovery_refresh_names
         config = _refresh_project_discovery(project_root, config, source_names=refresh_names)
-        # docpull.yaml is persisted only with a successful run, together with the lock.
         pending_config = config
         selected = _selected_sources(config, selection)
     _validate_auth_ready(selected)
@@ -2084,6 +2116,7 @@ def _sync_project_locked(
     ensure_project_index(project_root, config)
     locked_run_id = (_read_context_lock(paths.context_lock) or {}).get("run_id")
     locked_records = _read_run_records_for_lock(project_root, locked_run_id)
+    locked_urls = {str(record.get("url") or "") for record in locked_records}
     _cleanup_stale_fetch_dirs(paths)
     _reconcile_locked_run(project_root, config)
     current_run_id = _safe_run_id(run_id or _new_run_id())
@@ -2167,6 +2200,17 @@ def _sync_project_locked(
                         "type": "source_sync_failed",
                     }
                 ]
+        refused = [skip for skip in source_skips if skip["url"] in locked_urls and _is_refusal(skip)]
+        if refused and not any(e.get("type") == "source_sync_failed" for e in source_errors):
+            # The site still has the page but would not serve it, so it must not leave the lock.
+            source_skips = [skip for skip in source_skips if skip not in refused]
+            source_errors = [
+                *source_errors,
+                *(
+                    {**skip, "type": "fetch_failed", "error": f"HTTP {skip['status_code']}"}
+                    for skip in refused
+                ),
+            ]
         errors.extend(source_errors)
         skip_entries.extend(source_skips)
         stats = result["stats"]
@@ -2207,7 +2251,7 @@ def _sync_project_locked(
     # the latest run (so diffs still work) but never reported, or exited, as green.
     status = ("partial" if errors else "success") if records or not errors else "failed"
     failed_urls = {str(error.get("url") or "") for error in errors}
-    loses_locked_page = any(str(record.get("url") or "") in failed_urls for record in locked_records)
+    loses_locked_page = bool(locked_urls & failed_urls)
     return _finalize_project_run(
         project_root=project_root,
         config=config,
@@ -2525,20 +2569,22 @@ def export_context_pack(
         "output_dir": str(out),
         "manifest_path": str(manifest_path),
     }
-    pinned = _read_context_lock(paths.context_lock)
-    _write_context_lock(
-        project_root=project_root,
-        config=config,
-        # Exporting records the export; it never pins a run (an unpinned lock stays a skeleton).
-        run_id=(pinned or {}).get("run_id"),
-        export={
-            "target": target_name,
-            "run_id": selected_run_id,
-            "output_dir": str(out),
-            "manifest_path": str(manifest_path),
-            "generated_at": manifest["generated_at"],
-        },
-    )
+    # Under the sync lock, or a sync that pins a run in between would be undone.
+    with file_lock(paths.state / _SYNC_LOCK_FILENAME):
+        pinned = _read_context_lock(paths.context_lock)
+        _write_context_lock(
+            project_root=project_root,
+            config=config,
+            # Exporting records the export; it never pins a run (an unpinned lock stays a skeleton).
+            run_id=(pinned or {}).get("run_id"),
+            export={
+                "target": target_name,
+                "run_id": selected_run_id,
+                "output_dir": str(out),
+                "manifest_path": str(manifest_path),
+                "generated_at": manifest["generated_at"],
+            },
+        )
     _index_export(project_root, payload)
     return payload
 
@@ -2651,34 +2697,37 @@ def release_context_pack(
     target_name = _context_target(target)
     release_tag = _safe_release_tag(tag or f"{target_name}-{selected_run_id}")
     release_dir = paths.releases / release_tag
-    if release_dir.exists():
-        raise ProjectError(f"Release already exists: {release_tag}")
-    release_dir.mkdir(parents=True)
-    export_payload = export_context_pack(
-        target=target_name,
-        run_id=selected_run_id,
-        output_dir=release_dir / "context-pack",
-        root=project_root,
-    )
-    diff_payload = _latest_diff_payload(run_dir)
-    review_payload = review_project_run(run_id=selected_run_id, root=project_root)
-    release_payload = {
-        "schema_version": PROJECT_SCHEMA_VERSION,
-        "generated_at": utc_now_iso(),
-        "project": config.name,
-        "tag": release_tag,
-        "run_id": selected_run_id,
-        "target": target_name,
-        "release_dir": str(release_dir),
-        "export": export_payload,
-        "diff_summary": _dict_value(diff_payload.get("summary") if diff_payload else None),
-        "review_summary": review_payload["summary"],
-        "citations": "context-pack/citations.json",
-        # Descriptive metadata, not a credential.
-        "secret_handling": "Source credential values are not stored in release artifacts.",  # nosec B105
-    }
-    _write_json(release_dir / "release.json", release_payload)
-    _index_release(project_root, release_payload)
+    with file_lock(paths.state / "release.lock"):
+        if (release_dir / "release.json").exists():
+            raise ProjectError(f"Release already exists: {release_tag}")
+        # release.json is written last: a folder without one is a release that failed part way.
+        if release_dir.exists():
+            shutil.rmtree(release_dir)
+        export_payload = export_context_pack(
+            target=target_name,
+            run_id=selected_run_id,
+            output_dir=release_dir / "context-pack",
+            root=project_root,
+        )
+        diff_payload = _latest_diff_payload(run_dir)
+        review_payload = review_project_run(run_id=selected_run_id, root=project_root)
+        release_payload = {
+            "schema_version": PROJECT_SCHEMA_VERSION,
+            "generated_at": utc_now_iso(),
+            "project": config.name,
+            "tag": release_tag,
+            "run_id": selected_run_id,
+            "target": target_name,
+            "release_dir": str(release_dir),
+            "export": export_payload,
+            "diff_summary": _dict_value(diff_payload.get("summary") if diff_payload else None),
+            "review_summary": review_payload["summary"],
+            "citations": "context-pack/citations.json",
+            # Descriptive metadata, not a credential.
+            "secret_handling": "Source credential values are not stored in release artifacts.",  # nosec B105
+        }
+        _write_json(release_dir / "release.json", release_payload)
+        _index_release(project_root, release_payload)
     return release_payload
 
 
@@ -2849,6 +2898,7 @@ async def _sync_source(
                             "url": url,
                             "reason": _skip_reason_value(ctx.skip_code or ctx.skip_reason),
                             "type": "fetch_skipped",
+                            "status_code": ctx.status_code,
                         }
                     )
         else:
@@ -2883,6 +2933,7 @@ async def _sync_source(
                             "url": str(getattr(event, "url", "") or ""),
                             "reason": _skip_reason_value(skip_reason),
                             "type": "fetch_skipped",
+                            "status_code": getattr(event, "status_code", None),
                         }
                     )
     records_path = output_dir / "documents.ndjson"
@@ -3077,7 +3128,7 @@ def _sync_typed_project_source(
         # Same split as a crawl: refused or missing pages are skips, the rest failed.
         if failure.get("blocked") or 400 <= _safe_int(status_code) < 500:
             reason = str(failure.get("code")) if failure.get("blocked") else SkipReason.HTTP_ERROR.value
-            skips.append({**entry, "reason": reason, "type": "fetch_skipped"})
+            skips.append({**entry, "reason": reason, "type": "fetch_skipped", "status_code": status_code})
             continue
         errors.append(
             {
@@ -3322,7 +3373,7 @@ def _finalize_project_run(
             "failed_count": len(errors),
             "skipped_count": len(skips),
             "robots_blocked": sum(_safe_int(item.get("robots_blocked_count")) for item in source_health),
-            "paid_cloud_routes_used": 0,
+            "paid_cloud_routes_used": current_spend().calls,
         },
         "artifacts": {
             "run": "run.json",
@@ -3361,9 +3412,9 @@ def _finalize_project_run(
         and all(item.get("status") in {"ok", "carried"} for item in source_health)
     )
     _write_json(run_dir / "run.json", run_payload)
-    # Refreshed discovery reaches docpull.yaml only with a successful run, written
-    # immediately before the lock so a failed sync leaves both untouched.
-    if usable and pending_config is not None:
+    # A changed config reaches docpull.yaml only with a successful run, written
+    # together with the lock so a failed command leaves both untouched.
+    if usable and pending_config is not None and not pin_lock:
         save_project_config(project_root, pending_config)
     # Dry, failed and scoped runs, and runs that could not refetch a source or a
     # locked page, keep the previous pin so it never loses pinned evidence.
@@ -3379,6 +3430,7 @@ def _finalize_project_run(
             records=records,
             vectors_status=vectors_status,
             embedding_model=query_config.embedding_model,
+            save_config=pending_config is not None,
         )
         run_payload["context_lock_hash"] = lock_payload.get("lock_hash")
         _write_json(run_dir / "run.json", run_payload)
@@ -3589,6 +3641,9 @@ def ensure_project_index(root: Path, config: ProjectConfig | None = None) -> Pat
                 """,
                 (config.name, str(paths.config), str(paths.state), now, now),
             )
+            # A copy of docpull.yaml, rebuilt whole: a rename or URL swap would collide with
+            # the old rows' UNIQUE url.
+            conn.execute("DELETE FROM sources")
             for source in config.sources:
                 conn.execute(
                     """
@@ -3596,16 +3651,6 @@ def ensure_project_index(root: Path, config: ProjectConfig | None = None) -> Pat
                     (source_name, url, source_type, discover, discovered_count, discovered_at,
                      auth_type, auth_policy, auth_ready, updated_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(source_name) DO UPDATE SET
-                        url=excluded.url,
-                        source_type=excluded.source_type,
-                        discover=excluded.discover,
-                        discovered_count=excluded.discovered_count,
-                        discovered_at=excluded.discovered_at,
-                        auth_type=excluded.auth_type,
-                        auth_policy=excluded.auth_policy,
-                        auth_ready=excluded.auth_ready,
-                        updated_at=excluded.updated_at
                     """,
                     (
                         source.name,
@@ -3620,15 +3665,6 @@ def ensure_project_index(root: Path, config: ProjectConfig | None = None) -> Pat
                         now,
                     ),
                 )
-            if config.sources:
-                placeholders = ",".join("?" for _source in config.sources)
-                conn.execute(
-                    # Placeholders are generated from source count; values are bound separately.
-                    f"DELETE FROM sources WHERE source_name NOT IN ({placeholders})",  # nosec B608
-                    tuple(source.name for source in config.sources),
-                )
-            else:
-                conn.execute("DELETE FROM sources")
     return paths.index
 
 
@@ -3817,10 +3853,21 @@ def _index_run(
     with _index_transaction(paths.index) as conn:
         conn.execute(
             """
-            INSERT OR REPLACE INTO runs
+            INSERT INTO runs
             (run_id, started_at, finished_at, status, source_count, document_count,
              chunk_count, failed_count, skipped_count, output_dir)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            -- A run indexed again keeps the change counts that diff added to its row.
+            ON CONFLICT(run_id) DO UPDATE SET
+                started_at = excluded.started_at,
+                finished_at = excluded.finished_at,
+                status = excluded.status,
+                source_count = excluded.source_count,
+                document_count = excluded.document_count,
+                chunk_count = excluded.chunk_count,
+                failed_count = excluded.failed_count,
+                skipped_count = excluded.skipped_count,
+                output_dir = excluded.output_dir
             """,
             (
                 run_payload["run_id"],
@@ -3882,6 +3929,7 @@ def _index_run(
                     str(chunk["content_hash"]),
                 ),
             )
+        conn.execute("DELETE FROM errors WHERE run_id = ?", (run_payload["run_id"],))
         for item in errors:
             conn.execute(
                 """
@@ -3893,8 +3941,8 @@ def _index_run(
                     item.get("source_name"),
                     item.get("url"),
                     item.get("error"),
-                    item.get("reason"),
-                    item.get("code"),
+                    item.get("reason") or item.get("type"),
+                    item.get("code") or item.get("status_code"),
                 ),
             )
         for health in source_health:
@@ -4081,6 +4129,12 @@ def _carried_source_records(
         raise ProjectError(
             f"Locked run {locked_run_id} is not on this machine, so the other sources' pages cannot be "
             "kept. Restore it with `docpull install --frozen` or run `docpull sync`."
+        )
+    missing = _sources_missing_from_run(project_root, carried, str(locked_run_id))
+    if missing:
+        raise ProjectError(
+            f"Locked run {locked_run_id} has no pages for: {', '.join(missing)}. "
+            "Run `docpull sync` to fetch every source."
         )
     previous = _read_run_records_for_lock(project_root, str(locked_run_id))
     carried_names = {source.name for source in carried}
@@ -4461,8 +4515,9 @@ def _write_context_lock(
     export: dict[str, Any] | None = None,
     vectors_status: dict[str, Any] | None = None,
     embedding_model: str | None = None,
+    save_config: bool = False,
 ) -> dict[str, Any]:
-    """Write the context lock.
+    """Write the context lock, and ``config`` to docpull.yaml when ``save_config`` is set.
 
     Passing ``vectors_status`` (a dict to fill) opts this write into building the
     embedding sidecar; the lock gains ``vectors`` only when one was built.
@@ -4506,6 +4561,11 @@ def _write_context_lock(
         "content_hash_summary": _content_hash_summary(current_records),
         "exports": exports,
     }
+    if export and run_id and previous:
+        # An export leaves the pin alone. docpull.yaml may have gained sources since
+        # the pinned run, and that run has no pages for them.
+        pinned = ("sources", "source_urls", "source_specs", "content_hashes", "content_hash_summary")
+        payload.update({key: previous[key] for key in pinned if key in previous})
     if run_id:
         if previous and previous.get("run_id") == run_id and previous.get("artifact"):
             payload["artifact"] = previous["artifact"]
@@ -4535,6 +4595,10 @@ def _write_context_lock(
         payload["vectors"] = previous["vectors"]
     payload["lock_hash"] = _context_lock_hash(payload)
     _write_json(paths.context_lock, payload)
+    if save_config:
+        # Right after the lock, once everything that can be slow or fail is done. Were this
+        # write to fail, the same command run again would still finish the job.
+        save_project_config(project_root, config)
     if payload.get("artifact"):
         from .context_query import build_query_index
 
@@ -4622,12 +4686,20 @@ def _validate_context_lock(config: ProjectConfig, lock: dict[str, Any]) -> None:
         )
 
 
-def _context_lock_status(config: ProjectConfig, lock: dict[str, Any] | None) -> str:
+def _context_lock_status(project_root: Path, config: ProjectConfig, lock: dict[str, Any] | None) -> str:
     if not lock:
         return "missing"
     try:
         _validate_context_lock(config, lock)
     except ProjectError:
+        return "drifted"
+    run_id = str(lock.get("run_id") or "")
+    # DocPull 6.0 to 6.8 could pin a one-source run. Without the run here there is nothing to check.
+    if (
+        run_id
+        and (project_paths(project_root).runs / run_id / "documents.jsonl").is_file()
+        and _sources_missing_from_run(project_root, config.sources, run_id)
+    ):
         return "drifted"
     return "locked"
 
@@ -4986,10 +5058,11 @@ def _local_pack(
 
 
 def _run_accounting(config: ProjectConfig, stats: dict[str, int]) -> dict[str, Any]:
+    spend = current_spend()
     accounting = RunAccounting(
         budget_limit_usd=config.budget.maximum_paid_cost_usd,
-        estimated_paid_cost_usd=0.0,
-        paid_request_count=0,
+        estimated_paid_cost_usd=spend.usd,
+        paid_request_count=spend.calls,
         http_request_count=_safe_int(stats.get("http_request_count")),
         cache_hit_count=0,
         command="project sync",
@@ -5634,6 +5707,29 @@ def _latest_run_id(project_root: Path) -> str | None:
     return runs[-1] if runs else None
 
 
+def _newest_complete_run_id(project_root: Path, config: ProjectConfig) -> str | None:
+    """Newest run that covers every configured source, or ``None`` before the first run."""
+    latest = _latest_run_id(project_root)
+    if latest is None:
+        return None
+    for run_id in dict.fromkeys([latest, *reversed(_run_ids(project_root))]):
+        if not _sources_missing_from_run(project_root, config.sources, run_id):
+            return run_id
+    raise ProjectError("No run on this machine has pages for every source. Run `docpull sync` first.")
+
+
+def _sources_missing_from_run(project_root: Path, sources: list[ProjectSource], run_id: str) -> list[str]:
+    """Sources a run has no pages for, unless it synced them and they were empty."""
+    counts = _record_counts_by_source(_read_run_records_for_lock(project_root, run_id))
+    health = _read_json(project_paths(project_root).runs / run_id / "source-health.json", default={})
+    synced = {
+        item.get("source_name")
+        for item in _dict_value(health).get("sources") or []
+        if item.get("status") in {"ok", "carried"}
+    }
+    return [source.name for source in sources if not counts.get(source.name) and source.name not in synced]
+
+
 def _previous_run_id(project_root: Path, run_id: str) -> str | None:
     runs = _run_ids(project_root, include=run_id)
     if run_id not in runs:
@@ -5703,7 +5799,7 @@ def _replace_atomically(path: Path, write: Callable[[Path], object]) -> None:
     temporary = Path(name)
     try:
         write(temporary)
-        os.replace(temporary, path)
+        replace_keeping_mode(temporary, path)
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise
@@ -5717,7 +5813,7 @@ def _read_jsonl(path: Path) -> list[dict[str, Any]]:
     if not path.exists():
         raise ProjectError(f"Missing required file: {path}")
     records: list[dict[str, Any]] = []
-    for index, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+    for index, line in enumerate(path.read_text(encoding="utf-8").split("\n"), start=1):
         if not line.strip():
             continue
         try:

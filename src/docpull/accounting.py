@@ -22,12 +22,18 @@ class BudgetError(RuntimeError):
 
 @dataclass
 class PaidSpend:
-    """Estimated USD spent so far against one budget."""
+    """Paid calls made so far against one budget, and their estimated cost."""
 
     usd: float = 0.0
+    calls: int = 0
 
     def add(self, cost: float) -> None:
+        self.calls += cost > 0
         self.usd = round(self.usd + cost, 6)
+
+    def refund(self, cost: float) -> None:
+        self.calls -= cost > 0
+        self.usd = round(self.usd - cost, 6)
 
 
 _shared_spend: ContextVar[PaidSpend | None] = ContextVar("docpull_shared_spend", default=None)

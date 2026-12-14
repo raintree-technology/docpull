@@ -1048,7 +1048,7 @@ def _write_ndjson(path: Path, records: list[dict[str, Any]]) -> None:
 
 def _read_ndjson(path: Path) -> list[dict[str, Any]]:
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = path.read_text(encoding="utf-8").split("\n")
     except FileNotFoundError as err:
         raise GraphError(f"Missing graph file: {path}") from err
     records: list[dict[str, Any]] = []

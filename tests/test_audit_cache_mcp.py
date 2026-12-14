@@ -336,3 +336,13 @@ async def test_bounded_event_queue_full_run_and_early_exit(tmp_path):
     await gen.__anext__()
     await asyncio.sleep(0.05)
     await asyncio.wait_for(gen.aclose(), 20)
+
+
+def test_resume_snapshot_without_a_fingerprint_is_not_used(tmp_path):
+    """DocPull 2.2 to 4.0 did not record the crawl config, so its URLs may be excluded now."""
+    start = "https://a.example.com/"
+    snapshot = {"start_url": start, "urls": [start + "private/x"], "discovered_at": "2026-01-01T00:00:00"}
+    (tmp_path / "discovered_urls.json").write_text(json.dumps(snapshot))
+    manager = CacheManager(tmp_path)
+    assert manager.get_pending_urls(start, config_fingerprint={"exclude": "/private"}) is None
+    assert manager.get_pending_urls(start) == [start + "private/x"]

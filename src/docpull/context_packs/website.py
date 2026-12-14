@@ -718,7 +718,7 @@ def _baseline_document_rows(root: Path) -> dict[tuple[str, str], dict[str, Any]]
     path = root.resolve() / "documents.ndjson"
     if not path.is_file():
         return rows
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in path.read_text(encoding="utf-8").split("\n"):
         if not line.strip():
             continue
         try:

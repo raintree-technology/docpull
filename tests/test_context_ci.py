@@ -174,6 +174,27 @@ def test_context_ci_stale_sidecars_fail(tmp_path: Path) -> None:
     assert all(gate["status"] == "fail" for gate in stale)
 
 
+def test_context_ci_fails_when_pages_changed_after_scoring(tmp_path: Path) -> None:
+    pack = tmp_path / "pack"
+    _write_pack(pack)
+    assert main(["ci", str(pack), "--prepare"]) == 0
+    assert main(["ci", str(pack)]) == 0
+
+    documents = pack / "documents.ndjson"
+    rows = [json.loads(line) for line in documents.read_text(encoding="utf-8").split("\n") if line]
+    rows[0].update(content="x", content_hash="0" * 64)  # same number of records
+    documents.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+    def current_gates() -> set[str]:
+        report = json.loads((pack / "context-ci.report.json").read_text(encoding="utf-8"))
+        return {gate["status"] for gate in report["gates"] if gate["name"].endswith("_current")}
+
+    assert main(["ci", str(pack)]) == 1
+    assert current_gates() == {"fail"}
+    main(["ci", str(pack), "--prepare"])
+    assert current_gates() == {"pass"}
+
+
 def test_context_ci_missing_eval_grade_warns_without_prepare(tmp_path: Path) -> None:
     pack = tmp_path / "pack"
     _write_pack(pack)

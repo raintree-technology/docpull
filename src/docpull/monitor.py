@@ -8,6 +8,8 @@ import json
 import re
 import urllib.error
 import urllib.request
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -15,6 +17,7 @@ from urllib.parse import urlparse
 from rich.console import Console
 from rich.markup import escape
 
+from ._fileutil import file_lock
 from .local_workflows import LocalWorkflowError, audit_pack, refresh_pack
 from .pack_tools import PackToolError, _artifact_ref, _write_json, diff_packs
 from .run_outputs import RunOutputError, add_output_arguments, emit_run_outputs, post_webhook
@@ -22,6 +25,13 @@ from .state_paths import resolve_default_state_path
 from .time_utils import utc_now_iso
 
 MONITOR_SCHEMA_VERSION = 1
+# What monitor.json remembers about the checks of one pack, next to the user's settings.
+_MONITOR_PROGRESS_KEYS = {
+    "baseline_pack_dir",
+    "delivered_fingerprints",
+    "last_checked_at",
+    "last_reported_fingerprint",
+}
 DEFAULT_MONITOR_STATE_DIR = resolve_default_state_path(".docpull/monitors")
 
 
@@ -222,6 +232,9 @@ def run_monitor_cli(argv: list[str] | None = None) -> int:
                 console.print_json(data=payload)
             else:
                 for item in payload["monitors"]:
+                    if "error" in item:
+                        console.print(f"- {item['name']}: unreadable config: {escape(item['error'])}")
+                        continue
                     console.print(f"- {item['name']}: {item['pack_dir']} ({item['schedule']})")
             return 0
         if args.command == "report":
@@ -288,6 +301,7 @@ def init_monitor(
     remote_documents: str | None = None,
     remote_document_backend: str | None = None,
 ) -> dict[str, Any]:
+    """Create a monitor, or update its settings; its pause and the baseline of its pack stay."""
     monitor_name = _safe_monitor_name(name)
     pack_path = pack_dir.resolve()
     if not pack_path.exists():
@@ -308,7 +322,16 @@ def init_monitor(
         "state_dir": str(state_dir.resolve()),
     }
     path = monitor_dir / "monitor.json"
-    _write_json(path, payload)
+    with file_lock(monitor_dir / ".config.lock"):
+        try:
+            previous = _read_monitor_config(state_dir, monitor_name)
+        except (MonitorError, ValueError):  # new, or unreadable
+            previous = {}
+        kept = {"paused"}
+        if previous.get("pack_dir") == payload["pack_dir"]:
+            kept |= _MONITOR_PROGRESS_KEYS
+        payload.update({key: previous[key] for key in kept if key in previous})
+        _write_json(path, payload)
     payload["path"] = str(path)
     return payload
 
@@ -319,8 +342,19 @@ def list_monitors(*, state_dir: Path = DEFAULT_MONITOR_STATE_DIR) -> dict[str, A
     if root.exists():
         for config_path in sorted(root.glob("*/monitor.json")):
             try:
-                data = json.loads(config_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
+                data = _read_monitor_config(root, config_path.parent.name)
+            except (OSError, ValueError, MonitorError) as err:
+                monitors.append(
+                    {
+                        "name": config_path.parent.name,
+                        "pack_dir": None,
+                        "schedule": None,
+                        "dedupe_key": None,
+                        "paused": None,
+                        "path": str(config_path),
+                        "error": str(err),
+                    }
+                )
                 continue
             monitors.append(
                 {
@@ -359,14 +393,47 @@ def run_monitor_once(
 
     ``summary.status`` is ``failed`` when any URL could not be refetched (those
     URLs are listed in ``summary.failures`` and never counted as unchanged),
-    else ``changed`` or ``unchanged``. A failed cycle does not advance the
-    baseline, so the next run diffs against the last fully verified snapshot.
+    else ``changed`` or ``unchanged``. A failed cycle, or one whose alert could
+    not be delivered, does not advance the baseline, so the next run diffs
+    against the last fully verified snapshot and sends the alert again.
+    Overlapping cycles of one monitor wait for each other.
     """
     if slack_webhook:
         _validate_slack_webhook(slack_webhook)
         slack_webhook_supplied = True
     if webhook:
         _validate_slack_webhook(webhook, flag="--webhook")
+    _read_monitor_config(state_dir, name)  # an unknown monitor gets no lock file
+    with file_lock(_monitor_dir(state_dir, name) / ".run.lock"):
+        return _run_monitor_locked(
+            name,
+            state_dir=state_dir,
+            dry_run=dry_run,
+            github_issue_file=github_issue_file,
+            slack_webhook=slack_webhook,
+            slack_webhook_supplied=slack_webhook_supplied,
+            trigger=trigger,
+            slack_post=slack_post,
+            webhook=webhook,
+            webhook_secret_env=webhook_secret_env,
+            webhook_post=webhook_post,
+        )
+
+
+def _run_monitor_locked(
+    name: str,
+    *,
+    state_dir: Path,
+    dry_run: bool,
+    github_issue_file: Path | None,
+    slack_webhook: str | None,
+    slack_webhook_supplied: bool,
+    trigger: str,
+    slack_post: Any,
+    webhook: str | None,
+    webhook_secret_env: str | None,
+    webhook_post: Any,
+) -> dict[str, Any]:
     config = _read_monitor_config(state_dir, name)
     if config.get("paused"):
         raise MonitorError(f"Monitor is paused: {name}")
@@ -487,15 +554,22 @@ def run_monitor_once(
         github_issue_file.parent.mkdir(parents=True, exist_ok=True)
         github_issue_file.write_text(_monitor_markdown(payload), encoding="utf-8")
         payload["notification_outputs"]["github_issue_file"] = str(github_issue_file)
+    # When one channel failed last time, the other already has this change.
+    delivered = current.get("delivered_fingerprints") or {}
+
+    def should_send(channel: str) -> bool:
+        is_news = has_changes and not duplicate and delivered.get(channel) != fingerprint
+        return not dry_run and (bool(failures) or is_news)
+
     if slack_webhook:
         payload["notification_outputs"]["slack"] = _notify_slack(
             slack_webhook,
             payload,
-            should_send=not dry_run and (bool(failures) or (has_changes and not duplicate)),
+            should_send=should_send("slack"),
             post=slack_post or _post_json,
         )
     if webhook:
-        if not dry_run and (bool(failures) or (has_changes and not duplicate)):
+        if should_send("webhook"):
             try:
                 payload["notification_outputs"]["webhook"] = post_webhook(
                     webhook,
@@ -512,12 +586,21 @@ def run_monitor_once(
                 "status": "skipped",
                 "reason": "no new changes or failures",
             }
-    if refreshed:
-        current["baseline_pack_dir"] = str(refreshed_pack_dir.resolve())
-        current["last_checked_at"] = utc_now_iso()
-        if has_changes:
-            current["last_reported_fingerprint"] = fingerprint
-        _write_json(_monitor_dir(state_dir, str(current["name"])) / "monitor.json", current)
+    outcomes = {
+        channel: payload["notification_outputs"].get(channel, {}).get("status")
+        for channel in ("slack", "webhook")
+    }
+    if refreshed and "error" in outcomes.values():
+        sent = {channel: fingerprint for channel, status in outcomes.items() if status == "sent"}
+        with _monitor_config_edit(state_dir, name) as edited:
+            edited["delivered_fingerprints"] = {**delivered, **sent}
+    elif refreshed:
+        with _monitor_config_edit(state_dir, name) as edited:
+            edited.pop("delivered_fingerprints", None)
+            edited["baseline_pack_dir"] = str(refreshed_pack_dir.resolve())
+            edited["last_checked_at"] = utc_now_iso()
+            if has_changes:
+                edited["last_reported_fingerprint"] = fingerprint
     report_path = run_dir / "monitor.report.json"
     markdown_path = run_dir / "MONITOR_REPORT.md"
     _write_json(report_path, payload)
@@ -579,7 +662,7 @@ def _change_fingerprint(dedupe_key: str, diff_payload: dict[str, Any], refreshed
         hashes: dict[str, str] = {}
         documents = refreshed_pack_dir / "documents.ndjson"
         if wanted and documents.exists():
-            for line in documents.read_text(encoding="utf-8").splitlines():
+            for line in documents.read_text(encoding="utf-8").split("\n"):
                 try:
                     record = json.loads(line)
                 except json.JSONDecodeError:
@@ -601,11 +684,10 @@ def set_monitor_paused(
     state_dir: Path = DEFAULT_MONITOR_STATE_DIR,
 ) -> dict[str, Any]:
     """Pause or unpause a local monitor config."""
-    config = _read_monitor_config(state_dir, name)
-    config["paused"] = paused
-    config["updated_at"] = utc_now_iso()
+    with _monitor_config_edit(state_dir, name) as config:
+        config["paused"] = paused
+        config["updated_at"] = utc_now_iso()
     path = _monitor_dir(state_dir, str(config["name"])) / "monitor.json"
-    _write_json(path, config)
     return {
         "schema_version": MONITOR_SCHEMA_VERSION,
         "generated_at": utc_now_iso(),
@@ -626,10 +708,11 @@ def scheduler_snippet(
     monitor_name = str(config["name"])
     state = state_dir.resolve()
     if kind == "cron":
+        schedule = config.get("schedule")
+        if not schedule or schedule == "manual":  # the default, which cron cannot read
+            schedule = "0 * * * *"
         snippet = (
-            f"# {monitor_name}\n"
-            f"{config.get('schedule') or '0 * * * *'} "
-            f"docpull monitor --state-dir {state} run {monitor_name} --once\n"
+            f"# {monitor_name}\n{schedule} docpull monitor --state-dir {state} run {monitor_name} --once\n"
         )
     elif kind == "launchd":
         label = f"technology.raintree.docpull.{monitor_name}"
@@ -775,6 +858,20 @@ def _read_monitor_config(state_dir: Path, name: str) -> dict[str, Any]:
     return data
 
 
+@contextmanager
+def _monitor_config_edit(state_dir: Path, name: str) -> Iterator[dict[str, Any]]:
+    """Read monitor.json as it is now, let the caller change it, and save it, under a lock.
+
+    Not the run lock: a pause must not wait for a run to finish.
+    """
+    _read_monitor_config(state_dir, name)  # an unknown monitor gets no lock file
+    monitor_dir = _monitor_dir(state_dir, name)
+    with file_lock(monitor_dir / ".config.lock"):
+        config = _read_monitor_config(state_dir, name)
+        yield config
+        _write_json(monitor_dir / "monitor.json", config)
+
+
 def _empty_classifications(old_pack_dir: Path, new_pack_dir: Path) -> dict[str, Any]:
     return {
         "schema_version": MONITOR_SCHEMA_VERSION,
@@ -894,7 +991,7 @@ def _monitor_records_by_url(path: Path) -> dict[str, list[dict[str, Any]]]:
     records: dict[str, list[dict[str, Any]]] = {}
     if not path.exists():
         return records
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in path.read_text(encoding="utf-8").split("\n"):
         if not line.strip():
             continue
         try:

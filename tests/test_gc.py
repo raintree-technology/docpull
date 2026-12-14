@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -12,7 +13,15 @@ import pytest
 
 from docpull import gc as gc_module
 from docpull.gc import GCError, collect_garbage, run_gc_cli
-from docpull.project import add_source, init_project, project_history, project_paths, sync_project
+from docpull.project import (
+    ProjectError,
+    add_source,
+    diff_project,
+    init_project,
+    project_history,
+    project_paths,
+    sync_project,
+)
 from tests.test_project_lifecycle import _install_site
 
 URL = "https://a.example.com/docs"
@@ -264,3 +273,52 @@ def test_gc_refuses_a_holds_file_with_the_wrong_shape(project, content: Any) -> 
     with pytest.raises(GCError, match="holds.json"):
         collect_garbage(root, keep=1, dry_run=False)
     assert "run_1" in _run_dirs(root)
+
+
+def _indexed(root: Path) -> set[str]:
+    return {str(run["run_id"]) for run in project_history(root=root)["runs"]}
+
+
+@pytest.mark.parametrize("step", ["_remove", "_delete_index_rows"])
+def test_gc_after_an_interrupted_gc_finishes_the_job(
+    project, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    root, _ = project
+    real, calls = getattr(gc_module, step), []
+
+    def killed(*args: Any) -> None:
+        calls.append(args)
+        if step == "_remove" and len(calls) == 1:
+            return real(*args)  # one run folder is already gone
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(gc_module, step, killed)
+        with pytest.raises(KeyboardInterrupt):
+            collect_garbage(root, keep=2, dry_run=False)
+    # No row names a run whose folder is gone, even before the next gc.
+    assert _indexed(root) <= _run_dirs(root)
+
+    collect_garbage(root, keep=2, dry_run=False)
+    assert _run_dirs(root) == _indexed(root) == {"run_4", "run_5"}
+    diff_project(root=root)
+
+
+def test_gc_drops_rows_an_older_version_left_behind(project) -> None:
+    root, _ = project
+    shutil.rmtree(_state(root) / "runs/run_4")
+    with pytest.raises(ProjectError, match="Both diff runs must exist"):
+        diff_project(root=root)
+    collect_garbage(root, keep=5, dry_run=True)
+    assert "run_4" in _indexed(root)
+    collect_garbage(root, keep=5, dry_run=False)
+    assert _indexed(root) == {"run_1", "run_2", "run_3", "run_5"}
+    diff_project(root=root)
+
+
+def test_gc_keeps_the_rows_of_a_protected_run_without_its_folder(project) -> None:
+    """The locked run can be restored with ``install --frozen``."""
+    root, _ = project
+    shutil.rmtree(_state(root) / "runs/run_5")
+    collect_garbage(root, keep=5, dry_run=False)
+    assert "run_5" in _indexed(root)

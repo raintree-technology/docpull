@@ -548,11 +548,9 @@ class CacheManager:
             if data.get("start_url") != start_url:
                 logger.info("Discovered URLs file exists but start_url doesn't match")
                 return None
-            if config_fingerprint is not None:
-                persisted_fingerprint = data.get("config_fingerprint")
-                if isinstance(persisted_fingerprint, dict) and persisted_fingerprint != config_fingerprint:
-                    logger.info("Discovered URLs file exists but crawl fingerprint doesn't match")
-                    return None
+            if config_fingerprint is not None and data.get("config_fingerprint") != config_fingerprint:
+                logger.info("Discovered URLs file exists but crawl fingerprint doesn't match")
+                return None
 
             urls = _string_list(data.get("urls"))
             logger.info(f"Loaded {len(urls)} discovered URLs from previous run")

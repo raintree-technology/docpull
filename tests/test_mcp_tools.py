@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import threading
+import time
 
 import pytest
 
@@ -861,3 +863,29 @@ def test_source_edits_refuse_a_sources_file_they_cannot_read_in_full(tmp_path, d
     assert path.read_text() == before
     assert added.is_error and removed.is_error
     assert "sources.yaml" in added.text
+
+
+@pytest.mark.parametrize("other", ["add", "remove"])
+def test_overlapping_source_edits_both_stay(tmp_path, monkeypatch, other):
+    """Each MCP client runs its own server against the same sources.yaml."""
+    add_source("old", "https://old.example.com/", config_dir=tmp_path)
+    read = mcp_tools._read_user_sources_raw
+
+    def slow(path):
+        entries = read(path)
+        time.sleep(0.2)
+        return entries
+
+    monkeypatch.setattr(mcp_tools, "_read_user_sources_raw", slow)
+    edits = [
+        lambda: add_source("x", "https://x.example.com/", config_dir=tmp_path),
+        (lambda: add_source("y", "https://y.example.com/", config_dir=tmp_path))
+        if other == "add"
+        else (lambda: remove_source("old", config_dir=tmp_path)),
+    ]
+    threads = [threading.Thread(target=edit, daemon=True) for edit in edits]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
+    assert set(read(tmp_path / "sources.yaml")) == ({"old", "x", "y"} if other == "add" else {"x"})

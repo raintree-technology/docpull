@@ -63,6 +63,7 @@ class SqliteSaveStep:
 
     Creates a database with a documents table and inserts each page.
     Uses INSERT OR IGNORE to skip duplicates, then counts actual insertions.
+    A page that changed replaces the rows saved for its URL before.
 
     Example:
         sqlite_step = SqliteSaveStep(base_output_dir=Path("./docs"))
@@ -250,6 +251,7 @@ class SqliteSaveStep:
 
         try:
             inserted = 0
+            self._delete_older_versions(conn, records)
             for record in records:
                 row_key = record_key(record)
                 cursor = conn.execute(
@@ -328,6 +330,15 @@ class SqliteSaveStep:
                 )
 
         return ctx
+
+    def _delete_older_versions(self, conn: sqlite3.Connection, records: list[DocumentRecord]) -> None:
+        """Drop rows an earlier run saved for this page; they commit together with the new ones."""
+        current = {record_key(record) for record in records}
+        rows = conn.execute("SELECT record_key FROM documents WHERE url = ?", (records[0].url,))
+        stale = [(key,) for (key,) in rows.fetchall() if key not in current]
+        conn.executemany("DELETE FROM documents WHERE record_key = ?", stale)
+        conn.executemany("DELETE FROM documents_fts WHERE record_key = ?", stale)
+        self._pending_count += len(stale)
 
     def _records_from_context(self, ctx: PageContext) -> list[DocumentRecord]:
         if self._emit_chunks and ctx.chunks:

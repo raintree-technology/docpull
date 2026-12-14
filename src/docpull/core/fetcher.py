@@ -620,15 +620,10 @@ class Fetcher:
             if self._okf_saver:
                 self._okf_saver.finalize()
 
-            # Write agent skill/rule files when --skill mode produced a corpus.
-            if self._save_step:
-                self._save_step.finalize()
-
         self._json_saver = None
         self._ndjson_saver = None
         self._sqlite_saver = None
         self._okf_saver = None
-        self._save_step = None
 
         if self._warc_writer:
             self._warc_writer.close()
@@ -638,6 +633,12 @@ class Fetcher:
         if self._cache_manager:
             self._cache_manager.flush()
             self._cache_manager = None
+
+        # Write agent skill/rule files when --skill mode produced a corpus. Last,
+        # because it raises when it cannot, and the rest must be saved by then.
+        save_step, self._save_step = self._save_step, None
+        if save_step and self._output_was_used:
+            save_step.finalize()
 
     async def discover(self) -> list[str]:
         """

@@ -248,7 +248,7 @@ def _pages_from_pack(pack_dir: Path) -> list[PageSnapshot]:
     if not records_path.exists():
         raise ContextPackError(f"Pack has no documents.ndjson: {pack_dir}")
     pages: list[PageSnapshot] = []
-    for line in records_path.read_text(encoding="utf-8").splitlines():
+    for line in records_path.read_text(encoding="utf-8").split("\n"):
         if not line.strip():
             continue
         try:
