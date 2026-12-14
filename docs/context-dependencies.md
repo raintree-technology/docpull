@@ -197,6 +197,9 @@ go into the hub. The report lists pages that projects lock at different
 versions, claims whose values differ, and which saved outputs in which project
 cite each page.
 
+`publish` refuses to replace a summary that came from another repo, told apart by
+a digest of the git remote. Use `--name` when two repos share a project name.
+
 ## Social sources (opt-in)
 
 A post and its direct replies, through each network's own API. Nothing social

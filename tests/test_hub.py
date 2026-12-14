@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -57,3 +58,52 @@ def test_bad_hub_file_is_an_error(tmp_path: Path) -> None:
     (tmp_path / "projects").mkdir()
     (tmp_path / "projects" / "x.json").write_text("{}", encoding="utf-8")
     assert run_hub_cli(["report", str(tmp_path)]) == 2
+
+
+def _clone(tmp_path: Path, folder: str, remote: str, subdir: str = ".") -> Path:
+    """A git checkout of ``remote`` holding a DocPull project that is named ``demo`` everywhere."""
+    repo = tmp_path / folder
+    root = repo / subdir
+    shutil.copytree(FIXTURE, root)
+    (root / "docpull.yaml").write_text("name: demo\nsources: []\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", remote], check=True)
+    return root
+
+
+def test_another_repo_cannot_replace_a_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    hub = tmp_path / "hub"
+    target = publish(_clone(tmp_path, "one", "https://github.com/acme/one.git"), hub)
+    before = target.read_bytes()
+    others = [
+        _clone(tmp_path, "two", "https://github.com/acme/two.git"),
+        _clone(tmp_path, "mono", "https://github.com/acme/one.git", subdir="packages/b"),
+        _project(tmp_path, "no-git"),
+    ]
+    for other in others:
+        monkeypatch.chdir(other)
+        assert run_hub_cli(["publish", str(hub), "--name", json.loads(before)["project"]]) == 2
+        assert "--name" in capsys.readouterr().err
+    assert target.read_bytes() == before
+    monkeypatch.chdir(others[0])
+    assert run_hub_cli(["publish", str(hub), "--name", "two"]) == 0
+    assert len(load_hub(hub)) == 2
+
+
+def test_every_checkout_of_one_repo_can_publish(tmp_path: Path) -> None:
+    hub = tmp_path / "hub"
+    remotes = [
+        "https://github.com/acme/one.git",
+        "https://user:token@github.com/acme/one",
+        "git@github.com:acme/one.git",
+        "ssh://git@github.com/acme/one.git",
+    ]
+    for number, remote in enumerate(remotes):
+        target = publish(_clone(tmp_path, f"clone-{number}", remote), hub)
+        assert "acme" not in target.read_text(encoding="utf-8")
+    plain = _project(tmp_path, "plain")
+    for _ in range(2):
+        publish(plain, hub, name="plain")
+    assert len(load_hub(hub)) == 2
