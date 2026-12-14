@@ -16,6 +16,7 @@ from urllib.parse import urlparse
 from rich.console import Console
 from rich.markup import escape
 
+from ._fileutil import file_sha256
 from ._jsonutil import dict_value as _dict_value
 from ._jsonutil import list_value as _list_value
 from ._jsonutil import optional_int as _optional_int
@@ -765,6 +766,7 @@ def score_pack(
 ) -> dict[str, Any]:
     analysis = _analysis or _analyze_pack(pack_dir, required_domains)
     pack_dir = analysis.pack_dir
+    documents = pack_dir / "documents.ndjson"
     manifest = _read_json(pack_dir / "corpus.manifest.json", required=False) or {}
     parallel_pack = analysis.metadata
     metadata_path = analysis.metadata_path
@@ -903,6 +905,8 @@ def score_pack(
             "domain_count": len(domains),
             "duplicate_chunk_count": duplicate_chunks,
             "total_tokens": sum(token_counts),
+            # Which corpus this score is for; `docpull ci` compares it.
+            "documents_sha256": file_sha256(documents) if documents.is_file() else None,
         },
         "domains": dict(domains.most_common()),
         "expected_domains": expected,
