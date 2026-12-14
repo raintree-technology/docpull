@@ -16,12 +16,15 @@ from __future__ import annotations
 
 import hmac
 import json
+import logging
 import re
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
 from .time_utils import utc_now_iso
+
+logger = logging.getLogger(__name__)
 
 MAX_BODY_BYTES = 1024 * 1024
 _URL_RE = re.compile(r"https://[^\s\"'<>]+")
@@ -118,19 +121,27 @@ ALERT_STATUSES = ("stale", "contradicted", "broken")
 
 
 def alert_text(report: dict[str, Any]) -> str | None:
-    """One Slack-style message when a hook broke citations or failed; else None."""
+    """One Slack-style message when a hook broke citations, failed or could not check; else None."""
     impact = report.get("impact") or {}
     bad = {status: int(impact.get(status) or 0) for status in ALERT_STATUSES}
-    if report.get("status") == "error":
-        return f"DocPull: refetch after a {report.get('vendor')} change failed: {report.get('error')}"
-    if not any(bad.values()):
-        return None
-    counts = ", ".join(f"{count} {status}" for status, count in bad.items() if count)
+    vendor, status = report.get("vendor"), report.get("status")
+    if status == "error":
+        return f"DocPull: refetch after a {vendor} change failed: {report.get('error')}"
     sources = ", ".join(report.get("sources") or [])
-    lines = [f"DocPull: a {report.get('vendor')} change to {sources} affected saved citations: {counts}."]
-    lines += [f"- {url}" for url in (report.get("urls") or [])[:5]]
-    lines.append("Run `docpull impact` in the project for the passages.")
-    return "\n".join(lines)
+    lines = []
+    if status in {"failed", "partial"}:
+        lines.append(
+            f"DocPull: refetch of {sources} after a {vendor} change was {status}. "
+            f"See run {report.get('run_id')}."
+        )
+    if report.get("impact_error"):
+        lines.append(f"DocPull: saved citations could not be checked: {report['impact_error']}")
+    if any(bad.values()):
+        counts = ", ".join(f"{count} {status}" for status, count in bad.items() if count)
+        lines.append(f"DocPull: a {vendor} change to {sources} affected saved citations: {counts}.")
+        lines += [f"- {url}" for url in (report.get("urls") or [])[:5]]
+        lines.append("Run `docpull impact` in the project for the passages.")
+    return "\n".join(lines) or None
 
 
 def send_alert(url: str, report: dict[str, Any], *, post: Any = None) -> dict[str, Any] | None:
@@ -177,7 +188,18 @@ def create_app(root: Path, token: str, *, log_path: Path | None = None, alert_ur
         vendor = request.query.get("vendor") or _guess_vendor(request)
         import asyncio
 
-        report = await asyncio.to_thread(handle_hook, root, payload, vendor=vendor)
+        failed = False
+        try:
+            report = await asyncio.to_thread(handle_hook, root, payload, vendor=vendor)
+        except Exception as err:  # still logged and alerted below
+            logger.exception("Monitor hook failed")
+            failed = True
+            report = {
+                "received_at": utc_now_iso(),
+                "vendor": vendor,
+                "status": "error",
+                "error": f"{type(err).__name__}: {err}",
+            }
         if alert_url:
             alert = await asyncio.to_thread(send_alert, alert_url, report)
             if alert is not None:
@@ -186,7 +208,10 @@ def create_app(root: Path, token: str, *, log_path: Path | None = None, alert_ur
             log_path.parent.mkdir(parents=True, exist_ok=True)
             with log_path.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(report) + "\n")
-        return web.json_response(report)
+        # The vendor learns that it failed; the details stay in the log and the alert.
+        return web.json_response(
+            {"error": "hook failed"} if failed else report, status=500 if failed else 200
+        )
 
     app = web.Application(client_max_size=MAX_BODY_BYTES)
     app.router.add_post("/hooks/{token}", receive)

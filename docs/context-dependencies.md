@@ -172,8 +172,9 @@ refetches only those (`docpull update <names>`), and runs citation impact for
 
 Set `DOCPULL_ALERT_WEBHOOK` to a Slack incoming webhook (or any HTTPS endpoint
 that accepts `{"text": ...}`) to get a message when a change leaves saved
-citations stale, contradicted or broken, or when the refetch fails. Changes that
-keep every citation valid send nothing.
+citations stale, contradicted or broken, when the refetch fails or loses pages,
+or when the citations cannot be checked. Changes that keep every citation valid
+send nothing.
 
 ## Sharing locks across repos
 
