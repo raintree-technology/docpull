@@ -148,8 +148,10 @@ vendor, then runs the same metadata, AI opt-out, conversion and injection
 screening on the result. Markdown-only backends (Parallel, Tavily) skip page
 meta-robots checks because no HTML comes back. Spend is metered per page against
 `budget.maximum_paid_cost_usd`; once the next page would exceed it, the page
-fails with `budget_exhausted`. Vendor rate limits are recorded in the run's
-errors with `status_code` and `retry_after_seconds`.
+fails with `budget_exhausted`. A failed call counts as spent, because the vendor
+may bill it, unless the vendor could not be reached or refused it (HTTP 401, 402,
+403 or 429). Vendor rate limits are recorded in the run's errors with
+`status_code` and `retry_after_seconds`.
 
 Vendor fetchers work page by page, so use them with `single: true`, discovered
 URLs, or search sources rather than link crawls.
