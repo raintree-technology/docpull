@@ -1386,11 +1386,15 @@ def install_project(
     if existing_lock:
         _validate_context_lock(config, existing_lock)
     ensure_project_index(project_root, config)
-    payload = existing_lock or _write_context_lock(
-        project_root=project_root,
-        config=config,
-        run_id=None if sync else _newest_complete_run_id(project_root, config),
-    )
+    payload = existing_lock
+    if not payload:
+        with file_lock(paths.state / _SYNC_LOCK_FILENAME):
+            # A sync may have written the lock since the first read.
+            payload = _read_context_lock(paths.context_lock) or _write_context_lock(
+                project_root=project_root,
+                config=config,
+                run_id=None if sync else _newest_complete_run_id(project_root, config),
+            )
     sync_payload: dict[str, Any] | None = None
     if sync:
         sync_payload = sync_project(root=project_root)
@@ -2543,20 +2547,22 @@ def export_context_pack(
         "output_dir": str(out),
         "manifest_path": str(manifest_path),
     }
-    pinned = _read_context_lock(paths.context_lock)
-    _write_context_lock(
-        project_root=project_root,
-        config=config,
-        # Exporting records the export; it never pins a run (an unpinned lock stays a skeleton).
-        run_id=(pinned or {}).get("run_id"),
-        export={
-            "target": target_name,
-            "run_id": selected_run_id,
-            "output_dir": str(out),
-            "manifest_path": str(manifest_path),
-            "generated_at": manifest["generated_at"],
-        },
-    )
+    # Under the sync lock, or a sync that pins a run in between would be undone.
+    with file_lock(paths.state / _SYNC_LOCK_FILENAME):
+        pinned = _read_context_lock(paths.context_lock)
+        _write_context_lock(
+            project_root=project_root,
+            config=config,
+            # Exporting records the export; it never pins a run (an unpinned lock stays a skeleton).
+            run_id=(pinned or {}).get("run_id"),
+            export={
+                "target": target_name,
+                "run_id": selected_run_id,
+                "output_dir": str(out),
+                "manifest_path": str(manifest_path),
+                "generated_at": manifest["generated_at"],
+            },
+        )
     _index_export(project_root, payload)
     return payload
 

@@ -15,7 +15,7 @@ from docpull import project as project_module
 from docpull import registry as registry_module
 from docpull.project import add_source, add_sources, load_project_config, remove_sources, sync_project
 from docpull.registry import Recipe, RecipeSource, install_recipe
-from tests.offline_site import install_site, make_project, page
+from tests.offline_site import install_site, lock, make_project, page
 
 A, B, C = (f"https://{name}.example.com/" for name in "abc")
 
@@ -116,3 +116,49 @@ def test_second_add_of_the_same_url_is_still_refused(root: Path) -> None:
     add_source(A, name="a", root=root)
     with pytest.raises(project_module.ProjectError, match="URL already exists"):
         add_source(A, name="other", root=root)
+
+
+def test_export_does_not_undo_a_sync_that_ran_meanwhile(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    add_source(A, name="a", root=root)
+    sync_project(root=root, run_id="r1")
+    write_lock, exporting = project_module._write_context_lock, threading.Event()
+
+    def slow(**kwargs: Any) -> Any:
+        if kwargs.get("export"):  # export has read which run is pinned
+            exporting.set()
+            time.sleep(0.5)
+        return write_lock(**kwargs)
+
+    monkeypatch.setattr(project_module, "_write_context_lock", slow)
+
+    def sync_meanwhile() -> None:
+        assert exporting.wait(10)
+        sync_project(root=root, run_id="r2")
+
+    _run_together(
+        lambda: project_module.export_context_pack(target="claude", run_id="r1", root=root), sync_meanwhile
+    )
+    assert lock(root)["run_id"] == "r2"
+    assert [item["run_id"] for item in lock(root)["exports"]] == ["r1"]
+
+
+def test_install_does_not_undo_a_sync_that_ran_meanwhile(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    add_source(A, name="a", root=root)
+    sync_project(root=root, run_id="r1")
+    (root / ".docpull/context.lock.json").unlink()
+    write_lock, installing = project_module._write_context_lock, threading.Event()
+
+    def slow(**kwargs: Any) -> Any:
+        if kwargs["run_id"] == "r1":  # install has chosen the run to pin
+            installing.set()
+            time.sleep(0.5)
+        return write_lock(**kwargs)
+
+    monkeypatch.setattr(project_module, "_write_context_lock", slow)
+
+    def sync_meanwhile() -> None:
+        assert installing.wait(10)
+        sync_project(root=root, run_id="r2")
+
+    _run_together(lambda: project_module.install_project(root=root), sync_meanwhile)
+    assert lock(root)["run_id"] == "r2"
