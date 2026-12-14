@@ -93,3 +93,32 @@ def test_pause_during_a_run_stays(state: Path) -> None:
     run_monitor_once("w", state_dir=state, slack_webhook=HOOK, slack_post=post)
     assert _config(state)["paused"] is True
     assert "last_reported_fingerprint" in _config(state)
+
+
+def test_init_again_keeps_the_baseline_and_the_pause(state: Path, tmp_path: Path) -> None:
+    run_monitor_once("w", state_dir=state)
+    set_monitor_paused("w", True, state_dir=state)
+    before = _config(state)
+
+    again = init_monitor("w", tmp_path / "pack", state_dir=state, schedule="0 6 * * *")
+
+    kept = ("paused", "baseline_pack_dir", "last_checked_at", "last_reported_fingerprint")
+    assert {key: _config(state).get(key) for key in kept} == {key: before[key] for key in kept}
+    assert again["paused"] is True and _config(state)["schedule"] == "0 6 * * *"
+    set_monitor_paused("w", False, state_dir=state)
+    assert run_monitor_once("w", state_dir=state)["summary"]["status"] == "unchanged"
+
+
+def test_init_with_another_pack_starts_from_that_pack(state: Path, tmp_path: Path) -> None:
+    run_monitor_once("w", state_dir=state)
+    set_monitor_paused("w", True, state_dir=state)
+    write_context_pack(tmp_path / "other", records=[])
+    init_monitor("w", tmp_path / "other", state_dir=state)
+    assert _config(state)["paused"] is True
+    assert "baseline_pack_dir" not in _config(state)
+
+
+def test_init_repairs_an_unreadable_config(state: Path, tmp_path: Path) -> None:
+    (state / "w/monitor.json").write_text("{bad")
+    init_monitor("w", tmp_path / "pack", state_dir=state)
+    assert _config(state)["paused"] is False

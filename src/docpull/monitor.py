@@ -25,6 +25,13 @@ from .state_paths import resolve_default_state_path
 from .time_utils import utc_now_iso
 
 MONITOR_SCHEMA_VERSION = 1
+# What monitor.json remembers about the checks of one pack, next to the user's settings.
+_MONITOR_PROGRESS_KEYS = {
+    "baseline_pack_dir",
+    "delivered_fingerprints",
+    "last_checked_at",
+    "last_reported_fingerprint",
+}
 DEFAULT_MONITOR_STATE_DIR = resolve_default_state_path(".docpull/monitors")
 
 
@@ -291,6 +298,7 @@ def init_monitor(
     remote_documents: str | None = None,
     remote_document_backend: str | None = None,
 ) -> dict[str, Any]:
+    """Create a monitor, or update its settings; its pause and the baseline of its pack stay."""
     monitor_name = _safe_monitor_name(name)
     pack_path = pack_dir.resolve()
     if not pack_path.exists():
@@ -311,7 +319,16 @@ def init_monitor(
         "state_dir": str(state_dir.resolve()),
     }
     path = monitor_dir / "monitor.json"
-    _write_json(path, payload)
+    with file_lock(monitor_dir / ".config.lock"):
+        try:
+            previous = _read_monitor_config(state_dir, monitor_name)
+        except (MonitorError, ValueError):  # new, or unreadable
+            previous = {}
+        kept = {"paused"}
+        if previous.get("pack_dir") == payload["pack_dir"]:
+            kept |= _MONITOR_PROGRESS_KEYS
+        payload.update({key: previous[key] for key in kept if key in previous})
+        _write_json(path, payload)
     payload["path"] = str(path)
     return payload
 
