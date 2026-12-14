@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from types import SimpleNamespace
 
 import pytest
 
@@ -115,7 +116,7 @@ async def test_database_with_unique_urls_stores_updated_pages_and_stays_readable
     assert await _save(tmp_path, (price, "PRICE IS 99"), (same, "SAME")) == 1
 
     records = [(r.url, r.content) for r in load_pack(tmp_path).documents]
-    assert sorted(records) == [(price, "PRICE IS 10"), (price, "PRICE IS 99"), (same, "SAME")]
+    assert sorted(records) == [(price, "PRICE IS 99"), (same, "SAME")]
     assert [hit.url for hit in search_sqlite_documents(tmp_path / "documents.db", "99")] == [price]
     # Reopening finds nothing left to convert.
     assert await _save(tmp_path, (price, "PRICE IS 99"), (same, "SAME")) == 0
@@ -142,3 +143,39 @@ async def test_failed_conversion_leaves_the_old_database_as_it_was(tmp_path, mon
     conn = sqlite3.connect(tmp_path / "documents.db")
     assert conn.execute("SELECT url, content FROM documents").fetchall() == [("https://example.com/", "KEPT")]
     conn.close()
+
+
+@pytest.mark.asyncio
+async def test_updated_page_replaces_its_old_version(tmp_path):
+    price, same = "https://example.com/price", "https://example.com/same"
+    db_path = tmp_path / "documents.db"
+    assert await _save(tmp_path, (price, "COSTS ten"), (same, "SAME")) == 2
+    for body in ("COSTS ninety", "COSTS ten"):
+        assert await _save(tmp_path, (price, body), (same, "SAME")) == 1
+        records = [(r.url, r.content) for r in load_pack(tmp_path).documents]
+        assert sorted(records) == [(price, body), (same, "SAME")]
+        assert len(search_sqlite_documents(db_path, "costs")) == 1
+
+
+@pytest.mark.asyncio
+async def test_old_version_goes_when_the_current_one_is_already_stored(tmp_path):
+    """Databases from 6.x may hold both; saving the stored page again must still clean up."""
+    url = "https://example.com/price"
+    await _save(tmp_path, (url, "PRICE IS 10"))
+    with sqlite3.connect(tmp_path / "documents.db") as conn:
+        conn.execute(
+            "INSERT INTO documents (record_key, url, content) VALUES ('old', ?, 'PRICE IS 5')", (url,)
+        )
+    assert await _save(tmp_path, (url, "PRICE IS 10")) == 0
+    assert [r.content for r in load_pack(tmp_path).documents] == ["PRICE IS 10"]
+
+
+@pytest.mark.asyncio
+async def test_chunks_of_a_changed_page_are_replaced_together(tmp_path):
+    for texts in (("one", "two", "three"), ("one", "2")):
+        step = SqliteSaveStep(tmp_path, emit_chunks=True)
+        ctx = PageContext(url="https://example.com/", output_path=tmp_path / "p.md", markdown="x", title="P")
+        ctx.chunks = [SimpleNamespace(text=text, index=i) for i, text in enumerate(texts)]
+        await step.execute(ctx)
+        step.close()
+        assert [r.content for r in load_pack(tmp_path).documents] == list(texts)
