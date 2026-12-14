@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -96,3 +97,28 @@ def test_searches_and_pages_share_the_project_budget(tmp_path: Path, vendor_call
     )
     update_project(root=tmp_path, discover=True)
     assert vendor_calls == ["one", "https://a.example.com/x"]
+
+
+def test_run_accounting_reports_what_was_spent(tmp_path: Path, vendor_calls: list[str]) -> None:
+    def accounting(run_id: str) -> tuple[float, int]:
+        payload = json.loads((tmp_path / f".docpull/runs/{run_id}/accounting.json").read_text())
+        return payload["estimated_paid_cost_usd"], payload["paid_request_count"]
+
+    _project(tmp_path, 10 * COST, _paid_pages("a", "b"))
+    run = sync_project(root=tmp_path, run_id="r1")
+    assert accounting("r1") == (pytest.approx(2 * COST), 2)
+    assert run["summary"]["paid_cloud_routes_used"] == 2
+
+    # The next run counts only its own calls.
+    update_project(["a"], root=tmp_path)
+    latest = (tmp_path / ".docpull/latest-run").read_text().strip()
+    assert accounting(latest) == (pytest.approx(COST), 1)
+
+
+def test_free_backend_is_not_counted_as_paid(
+    tmp_path: Path, vendor_calls: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(backend_fetch, "page_cost", lambda _backend: 0.0)
+    _project(tmp_path, COST, _paid_pages("a"))
+    run = sync_project(root=tmp_path, run_id="r1")
+    assert vendor_calls and run["summary"]["paid_cloud_routes_used"] == 0

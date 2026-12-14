@@ -36,7 +36,7 @@ from ._fileutil import atomic_write_text, file_lock
 from ._jsonutil import dict_value as _dict_value
 from ._jsonutil import read_json, write_json
 from ._jsonutil import stable_id as _stable_id
-from .accounting import RunAccounting, shared_spend
+from .accounting import RunAccounting, current_spend, shared_spend
 from .context_aliases import context_alias_for_url, get_context_alias, list_context_aliases
 from .conversion.chunking import TokenCounter, chunk_markdown
 from .exports import export_pack
@@ -3348,7 +3348,7 @@ def _finalize_project_run(
             "failed_count": len(errors),
             "skipped_count": len(skips),
             "robots_blocked": sum(_safe_int(item.get("robots_blocked_count")) for item in source_health),
-            "paid_cloud_routes_used": 0,
+            "paid_cloud_routes_used": current_spend().calls,
         },
         "artifacts": {
             "run": "run.json",
@@ -5015,10 +5015,11 @@ def _local_pack(
 
 
 def _run_accounting(config: ProjectConfig, stats: dict[str, int]) -> dict[str, Any]:
+    spend = current_spend()
     accounting = RunAccounting(
         budget_limit_usd=config.budget.maximum_paid_cost_usd,
-        estimated_paid_cost_usd=0.0,
-        paid_request_count=0,
+        estimated_paid_cost_usd=spend.usd,
+        paid_request_count=spend.calls,
         http_request_count=_safe_int(stats.get("http_request_count")),
         cache_hit_count=0,
         command="project sync",
