@@ -61,6 +61,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `pack.audit.json` was written, even if the record count is the same.
 - `gc` no longer leaves index rows for deleted runs when it is interrupted, and
   clears rows left by earlier versions.
+- A sync or `remove` that fails leaves `docpull.yaml` matching the lock, so
+  `install` still works and `remove` can be run again.
+- `docpull add name@version` can be run again after its sync failed.
+- `docpull add a b` adds neither source when one of them is refused.
+- A failed `release` no longer uses up its tag.
+- Overlapping runs of one monitor alert once, and a pause during a run stays.
+- `docpull monitor init` on an existing monitor keeps its pause and baseline.
+- The cron snippet of a monitor without a schedule is valid, and hourly.
+- Runs whose `claims.jsonl` is empty are extracted again.
+- `--resume` ignores URL lists saved by DocPull 4.0 and earlier, which did not
+  record the crawl's filters.
+- Pages fetched in parallel through a paid backend stay inside the budget. A
+  failed call now counts as spent unless the vendor refused it or was unreachable.
+- `install --frozen` no longer repeats rows in the index's `errors` table or
+  resets a run's change counts.
+- `install --frozen` works after `diff`, `review` or `ci` wrote reports into the
+  locked run.
+- Rewriting `docpull.yaml`, the lock and other files keeps their permissions.
+- `docpull hub publish` refuses to replace another repo's summary, and stops when
+  the locked run is missing.
+- Overlapping MCP `add_source` and `remove_source` calls both take effect.
+- MCP docs come back after a refresh that was killed while swapping them in.
+- The compat job routes answer 409 when an idempotency key is reused with another
+  body.
+- A compat crawl that fetched no page is `failed`, and lost pages are listed under
+  `errors`.
+- `docpull monitor list` shows monitors whose config cannot be read.
+- A `--skill` export that cannot be written makes the command fail.
+- The index's `errors` table records the reason and status code.
 
 ### Added
 
