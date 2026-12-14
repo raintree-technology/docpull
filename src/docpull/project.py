@@ -1389,7 +1389,7 @@ def install_project(
     payload = existing_lock or _write_context_lock(
         project_root=project_root,
         config=config,
-        run_id=_latest_run_id(project_root),
+        run_id=None if sync else _newest_complete_run_id(project_root, config),
     )
     sync_payload: dict[str, Any] | None = None
     if sync:
@@ -5641,6 +5641,29 @@ def _latest_run_id(project_root: Path) -> str | None:
             return text
     runs = _run_ids(project_root)
     return runs[-1] if runs else None
+
+
+def _newest_complete_run_id(project_root: Path, config: ProjectConfig) -> str | None:
+    """Newest run that covers every configured source, or ``None`` before the first run."""
+    latest = _latest_run_id(project_root)
+    if latest is None:
+        return None
+    for run_id in dict.fromkeys([latest, *reversed(_run_ids(project_root))]):
+        if not _sources_missing_from_run(project_root, config.sources, run_id):
+            return run_id
+    raise ProjectError("No run on this machine has pages for every source. Run `docpull sync` first.")
+
+
+def _sources_missing_from_run(project_root: Path, sources: list[ProjectSource], run_id: str) -> list[str]:
+    """Sources a run has no pages for, unless it synced them and they were empty."""
+    counts = _record_counts_by_source(_read_run_records_for_lock(project_root, run_id))
+    health = _read_json(project_paths(project_root).runs / run_id / "source-health.json", default={})
+    synced = {
+        item.get("source_name")
+        for item in _dict_value(health).get("sources") or []
+        if item.get("status") in {"ok", "carried"}
+    }
+    return [source.name for source in sources if not counts.get(source.name) and source.name not in synced]
 
 
 def _previous_run_id(project_root: Path, run_id: str) -> str | None:

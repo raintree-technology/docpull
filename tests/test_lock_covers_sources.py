@@ -38,3 +38,47 @@ def test_export_after_add_does_not_lock_the_unsynced_source(tmp_path: Path) -> N
     assert after["lock_hash"] == project_module._context_lock_hash(after)
     with pytest.raises(ProjectError, match="diverges"):
         project_module.install_project(root=tmp_path, frozen=True)
+
+
+def test_install_without_a_lock_pins_a_run_that_has_every_source(tmp_path: Path) -> None:
+    make_project(tmp_path, a=A, b=B)
+    sync_project(root=tmp_path, run_id="full")
+    sync_project(root=tmp_path, run_id="scoped", source_name="b")
+    (tmp_path / ".docpull/context.lock.json").unlink()
+
+    project_module.install_project(root=tmp_path)
+
+    assert lock(tmp_path)["run_id"] == "full"
+
+
+def test_install_without_a_lock_refuses_when_no_run_has_every_source(
+    tmp_path: Path, site: dict[str, Any]
+) -> None:
+    make_project(tmp_path, a=A, b=B)
+    sync_project(root=tmp_path, run_id="scoped", source_name="b")
+    assert not (tmp_path / ".docpull/context.lock.json").exists()
+
+    with pytest.raises(ProjectError, match="docpull sync"):
+        project_module.install_project(root=tmp_path)
+    assert not (tmp_path / ".docpull/context.lock.json").exists()
+
+    # `install --sync` syncs first, so it still works.
+    project_module.install_project(root=tmp_path, sync=True)
+    assert lock(tmp_path)["content_hash_summary"]["record_count"] == 2
+
+
+def test_install_accepts_a_source_that_synced_with_no_pages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make_project(tmp_path, a=A, b=B)
+    fetch = project_module._sync_source
+
+    async def empty_b(**kwargs: Any) -> Any:
+        result = await fetch(**kwargs)
+        return {**result, "records": []} if kwargs["source"].name == "b" else result
+
+    monkeypatch.setattr(project_module, "_sync_source", empty_b)
+    sync_project(root=tmp_path, run_id="r1")
+    (tmp_path / ".docpull/context.lock.json").unlink()
+    project_module.install_project(root=tmp_path)
+    assert lock(tmp_path)["run_id"] == "r1"
