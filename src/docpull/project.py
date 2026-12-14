@@ -4510,6 +4510,11 @@ def _write_context_lock(
         "content_hash_summary": _content_hash_summary(current_records),
         "exports": exports,
     }
+    if export and run_id and previous:
+        # An export leaves the pin alone. docpull.yaml may have gained sources since
+        # the pinned run, and that run has no pages for them.
+        pinned = ("sources", "source_urls", "source_specs", "content_hashes", "content_hash_summary")
+        payload.update({key: previous[key] for key in pinned if key in previous})
     if run_id:
         if previous and previous.get("run_id") == run_id and previous.get("artifact"):
             payload["artifact"] = previous["artifact"]
