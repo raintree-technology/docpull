@@ -1224,23 +1224,48 @@ def add_source(
         discover = True
         url = url or search_page_url(search)
         name = name or _unique_source_name(config.sources, "search-" + _slug(str(search["query"]))[:40])
+    source = _new_source(
+        project_root,
+        config,
+        name=name or _unique_source_name(config.sources, _source_name_from_url(url)),
+        url=url,
+        source_type=source_type,
+        discover=discover,
+        auth=auth,
+        single=single,
+        max_pages=max_pages,
+        remote_documents=remote_documents,
+        remote_document_backend=remote_document_backend,
+        languages=languages or [],
+        render=render,
+        stale_after=stale_after,
+        max_content_age=max_content_age,
+        search=search,
+    )
+    return {
+        "schema_version": PROJECT_SCHEMA_VERSION,
+        "project": _save_new_sources(project_root, [source]).name,
+        "source": source.model_dump(mode="json"),
+    }
+
+
+def _new_source(
+    project_root: Path,
+    config: ProjectConfig,
+    *,
+    source_type: str,
+    discover: bool,
+    auth: ProjectSourceAuth | dict[str, Any] | None,
+    **fields: Any,
+) -> ProjectSource:
+    """Validate a source against ``config`` and discover its pages, without saving it."""
     try:
         source = ProjectSource.model_validate(
             {
-                "name": name or _unique_source_name(config.sources, _source_name_from_url(url)),
-                "url": url,
+                **fields,
                 "type": _source_type(source_type),
                 "discover": discover,
                 "auth": ProjectSourceAuth.model_validate(auth) if auth else None,
-                "single": single,
-                "max_pages": max_pages,
-                "remote_documents": remote_documents,
-                "remote_document_backend": remote_document_backend,
-                "languages": languages or [],
-                "render": render,
-                "stale_after": stale_after,
-                "max_content_age": max_content_age,
-                "search": search,
             }
         )
     except ValidationError as err:
@@ -1251,16 +1276,18 @@ def add_source(
     if discover:
         updated = _refresh_project_discovery(project_root, updated, source_names=[source.name])
         source = next(item for item in updated.sources if item.name == source.name)
+    return source
+
+
+def _save_new_sources(project_root: Path, sources: list[ProjectSource]) -> ProjectConfig:
     with _config_edit_lock(project_root):
         # Discovery can take minutes; add to what docpull.yaml holds now, not before it.
-        updated = _with_new_source(load_project_config(project_root), source)
-        save_project_config(project_root, updated)
-        ensure_project_index(project_root, updated)
-    return {
-        "schema_version": PROJECT_SCHEMA_VERSION,
-        "project": updated.name,
-        "source": source.model_dump(mode="json"),
-    }
+        config = load_project_config(project_root)
+        for source in sources:
+            config = _with_new_source(config, source)
+        save_project_config(project_root, config)
+        ensure_project_index(project_root, config)
+    return config
 
 
 def _config_edit_lock(project_root: Path) -> contextlib.AbstractContextManager[None]:
@@ -1293,7 +1320,7 @@ def add_sources(
     stale_after: str | None = None,
     max_content_age: str | None = None,
 ) -> dict[str, Any]:
-    """Add one or more URL or alias sources to a project."""
+    """Add one or more URL or alias sources to a project: all of them, or none if one is refused."""
 
     if not values:
         raise ProjectError("At least one source or alias is required")
@@ -1302,46 +1329,38 @@ def add_sources(
     if len(values) > 1 and auth:
         raise ProjectError("--auth can only be used when adding one source")
     project_root = find_project_root(root or Path.cwd())
+    config = load_project_config(project_root)
+    sources: list[ProjectSource] = []
     added: list[dict[str, Any]] = []
-    for value in values:
-        spec = _resolve_source_input(value, source_type=source_type)
+    for spec in [_resolve_source_input(value, source_type=source_type) for value in values]:
         if discover and spec["type"] in TYPED_PROJECT_SOURCE_TYPES:
             raise ProjectError(
                 "Typed project sources do not support --discover; sync reads the source directly."
             )
         if spec["alias"] and auth:
             raise ProjectError("Bundled aliases cannot define auth; add the resolved URL explicitly")
-        payload = add_source(
-            str(spec["url"]),
+        source = _new_source(
+            project_root,
+            config,
             name=name or str(spec["name"]),
+            url=str(spec["url"]),
             source_type=source_type if source_type != "auto" or not spec["type"] else str(spec["type"]),
             discover=(discover if not spec["alias"] else False),
             auth=auth,
-            root=project_root,
             single=single,
             max_pages=max_pages,
             remote_documents=remote_documents,
             remote_document_backend=remote_document_backend,
-            languages=languages,
+            languages=languages or [],
             render=render,
             stale_after=stale_after,
             max_content_age=max_content_age,
         )
         if spec["alias"] and (discover or bool(spec["discover"])):
-            with _config_edit_lock(project_root):
-                config = load_project_config(project_root)
-                updated_sources = [
-                    source.model_copy(update={"discover": True})
-                    if source.name == payload["source"]["name"]
-                    else source
-                    for source in config.sources
-                ]
-                updated_config = config.model_copy(update={"sources": updated_sources})
-                save_project_config(project_root, updated_config)
-                ensure_project_index(project_root, updated_config)
-        source_payload = dict(payload["source"])
-        if spec["alias"] and (discover or bool(spec["discover"])):
-            source_payload["discover"] = True
+            source = source.model_copy(update={"discover": True})
+        config = _with_new_source(config, source)
+        sources.append(source)
+        source_payload = source.model_dump(mode="json")
         if spec["alias"]:
             source_payload["alias"] = spec["alias"]
             source_payload["alias_title"] = spec["title"]
@@ -1350,7 +1369,7 @@ def add_sources(
         added.append(source_payload)
     return {
         "schema_version": PROJECT_SCHEMA_VERSION,
-        "project": load_project_config(project_root).name,
+        "project": _save_new_sources(project_root, sources).name,
         "sources": added,
     }
 

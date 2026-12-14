@@ -9,7 +9,15 @@ import pytest
 
 from docpull import project as project_module
 from docpull import registry as registry_module
-from docpull.project import ProjectError, add_source, install_project, remove_sources, sync_project
+from docpull.project import (
+    ProjectError,
+    add_source,
+    add_sources,
+    install_project,
+    load_project_config,
+    remove_sources,
+    sync_project,
+)
 from docpull.registry import Recipe, RecipeSource, RegistryError, install_recipe
 from tests.offline_site import install_site, lock, make_project, page
 
@@ -89,3 +97,13 @@ def test_failed_recipe_install_can_be_retried(
     assert [item["name"] for item in lock(tmp_path)["sources"]] == ["a", "b"]
     with pytest.raises(RegistryError, match="already has sources"):
         install_recipe(recipe, tmp_path)
+
+
+def test_failed_add_of_two_sources_adds_neither(tmp_path: Path, site: dict[str, Any]) -> None:
+    make_project(tmp_path)
+    for bad in ("not-an-alias", A):  # unknown, and the same URL twice
+        with pytest.raises(ProjectError, match="Unknown context alias|already exists"):
+            add_sources([A, bad], root=tmp_path)
+        assert load_project_config(tmp_path).sources == []
+    added = add_sources([A, "react", B], root=tmp_path)["sources"]
+    assert [source["url"] for source in added] == [s.url for s in load_project_config(tmp_path).sources]
