@@ -32,9 +32,9 @@ from pydantic import BaseModel, Field, ValidationError, field_validator, model_v
 from rich.console import Console
 from rich.markup import escape
 
-from ._fileutil import atomic_write_text, file_lock, replace_keeping_mode
+from ._fileutil import atomic_write_text, file_lock
 from ._jsonutil import dict_value as _dict_value
-from ._jsonutil import read_json, write_json
+from ._jsonutil import read_json, read_ndjson, write_json, write_ndjson
 from ._jsonutil import stable_id as _stable_id
 from .accounting import RunAccounting, current_spend, shared_spend
 from .context_aliases import context_alias_for_url, get_context_alias, list_context_aliases
@@ -1458,13 +1458,13 @@ def _install_frozen_project(
             run = _run_payload(staged)
             if not run or run.get("run_id") != run_id or run.get("project") != config.name:
                 raise ProjectError("Frozen artifact does not match the locked run")
-            records = _read_jsonl(staged / "documents.jsonl")
+            records = read_ndjson(staged / "documents.jsonl", error=ProjectError)
             if sorted(str(row["content_hash"]) for row in records if row.get("content_hash")) != lock.get(
                 "content_hashes"
             ) or _content_hash_summary(records) != lock.get("content_hash_summary"):
                 raise ProjectError("Frozen artifact content does not match the lockfile")
-            chunks = _read_jsonl(staged / "chunks.jsonl")
-            errors = _read_jsonl(staged / "errors.jsonl")
+            chunks = read_ndjson(staged / "chunks.jsonl", error=ProjectError)
+            errors = read_ndjson(staged / "errors.jsonl", error=ProjectError)
             health = _read_json(staged / "source-health.json")
             manifest = _read_json(staged / "manifest.json")
             if not isinstance(health, dict) or not isinstance(health.get("sources"), list):
@@ -1475,7 +1475,7 @@ def _install_frozen_project(
             # without changing any captured document, chunk, or citation bytes.
             if "context_lock_hash" not in run:
                 run["context_lock_hash"] = lock["lock_hash"]
-                _write_json(staged / "run.json", run)
+                write_json(staged / "run.json", run, sort_keys=True)
             if run_dir.exists():
                 # Exporting changes the lock but does not change the captured evidence.
                 actual_run = dict(_run_payload(run_dir) or {})
@@ -1494,7 +1494,7 @@ def _install_frozen_project(
                     shutil.copytree(staged, pending_run)
                     pending_run.rename(run_dir)
             _index_run(project_root, config, run, records, chunks, errors, health["sources"])
-            _write_json(paths.manifests / f"{run_id}.json", manifest)
+            write_json(paths.manifests / f"{run_id}.json", manifest, sort_keys=True)
             atomic_write_text(paths.latest_run, run_id + "\n")
     except (FrozenArtifactError, OSError) as err:
         raise ProjectError(str(err)) from err
@@ -1919,7 +1919,7 @@ def _outdated_sitemap_source(
         return {"status": "error", "error": str(err)}
     records_path = output_dir / "documents.ndjson"
     live_hashes: dict[str, str] = {}
-    for record in _read_jsonl(records_path) if records_path.exists() else []:
+    for record in read_ndjson(records_path, error=ProjectError) if records_path.exists() else []:
         normalized = _normalize_project_record(record, source)
         live_hashes[str(normalized.get("url") or "")] = str(normalized.get("content_hash") or "")
     return finish_sitemap_check(check, locked, live_hashes)
@@ -2296,8 +2296,8 @@ def diff_project(
     except PackToolError as err:
         raise ProjectError(str(err)) from err
 
-    old_rows = _read_jsonl(old_run_dir / "documents.ndjson")
-    new_rows = _read_jsonl(new_run_dir / "documents.ndjson")
+    old_rows = read_ndjson(old_run_dir / "documents.ndjson", error=ProjectError)
+    new_rows = read_ndjson(new_run_dir / "documents.ndjson", error=ProjectError)
     old_records = _records_by_url(old_rows)
     new_records = _records_by_url(new_rows)
     likely_api = _likely_api_behavior_changes(base, old_records, new_records)
@@ -2351,11 +2351,11 @@ def diff_project(
     markdown_path = new_run_dir / "PROJECT_DIFF.md"
     semantic_diff_payload = base.get("semantic_diff")
     if isinstance(semantic_diff_payload, dict):
-        _write_json(semantic_diff_path, semantic_diff_payload)
+        write_json(semantic_diff_path, semantic_diff_payload, sort_keys=True)
     from .change_events import write_change_events
 
     write_change_events(change_events_path, list(payload.get("change_events") or []))
-    _write_json(diff_path, payload)
+    write_json(diff_path, payload, sort_keys=True)
     markdown = _project_diff_markdown(payload)
     if typed_changes:
         markdown = markdown.rstrip("\n") + "\n\n" + _typed_changes_markdown(typed_changes)
@@ -2513,8 +2513,8 @@ def export_context_pack(
     out = (output_dir or (paths.exports / f"{target_name}-{selected_run_id}")).resolve()
     out.mkdir(parents=True, exist_ok=True)
 
-    records = _read_jsonl(run_dir / "documents.ndjson")
-    chunks = _read_jsonl(run_dir / "chunks.jsonl")
+    records = read_ndjson(run_dir / "documents.ndjson", error=ProjectError)
+    chunks = read_ndjson(run_dir / "chunks.jsonl", error=ProjectError)
     citation_payload = build_citation_map(run_dir)
     sources = citation_payload.get("sources", [])
 
@@ -2524,8 +2524,8 @@ def export_context_pack(
     citations_path = out / "citations.json"
     context_path = out / "context.md"
     manifest_path = out / "manifest.json"
-    _write_json(sources_path, {"schema_version": PROJECT_SCHEMA_VERSION, "sources": sources})
-    _write_json(citations_path, citation_payload)
+    write_json(sources_path, {"schema_version": PROJECT_SCHEMA_VERSION, "sources": sources}, sort_keys=True)
+    write_json(citations_path, citation_payload, sort_keys=True)
     context_path.write_text(
         _context_markdown(config.name, selected_run_id, chunks, sources),
         encoding="utf-8",
@@ -2564,7 +2564,7 @@ def export_context_pack(
             **native_artifacts,
         },
     }
-    _write_json(manifest_path, manifest)
+    write_json(manifest_path, manifest, sort_keys=True)
     payload = {
         **manifest,
         "output_dir": str(out),
@@ -2659,7 +2659,7 @@ def review_project_run(*, run_id: str | None = None, root: Path | None = None) -
         "change_event_count": _safe_int(diff_summary.get("change_event_count")),
     }
     health = _read_json(run_dir / "source-health.json", default={"sources": []})
-    errors = _read_jsonl(run_dir / "errors.jsonl")
+    errors = read_ndjson(run_dir / "errors.jsonl", error=ProjectError)
     payload = {
         "schema_version": PROJECT_SCHEMA_VERSION,
         "generated_at": utc_now_iso(),
@@ -2674,7 +2674,7 @@ def review_project_run(*, run_id: str | None = None, root: Path | None = None) -
     }
     json_path = run_dir / "project.review.json"
     markdown_path = run_dir / "PROJECT_REVIEW.md"
-    _write_json(json_path, payload)
+    write_json(json_path, payload, sort_keys=True)
     markdown_path.write_text(_project_review_markdown(payload), encoding="utf-8")
     payload["paths"] = {"json": str(json_path), "markdown": str(markdown_path)}
     _index_review(project_root, payload)
@@ -2727,7 +2727,7 @@ def release_context_pack(
             # Descriptive metadata, not a credential.
             "secret_handling": "Source credential values are not stored in release artifacts.",  # nosec B105
         }
-        _write_json(release_dir / "release.json", release_payload)
+        write_json(release_dir / "release.json", release_payload, sort_keys=True)
         _index_release(project_root, release_payload)
     return release_payload
 
@@ -2938,7 +2938,7 @@ async def _sync_source(
                         }
                     )
     records_path = output_dir / "documents.ndjson"
-    records = _read_jsonl(records_path) if records_path.exists() else []
+    records = read_ndjson(records_path, error=ProjectError) if records_path.exists() else []
     normalized = [_normalize_project_record(record, source) for record in records]
     stats = {
         "pages_fetched": int(getattr(fetcher.stats, "pages_fetched", len(normalized))),
@@ -3119,7 +3119,7 @@ def _sync_typed_project_source(
         raise ProjectError(f"Unsupported typed project source type: {source.type}")
 
     records_path = output_dir / "documents.ndjson"
-    records = _read_jsonl(records_path) if records_path.exists() else []
+    records = read_ndjson(records_path, error=ProjectError) if records_path.exists() else []
     normalized = [_normalize_project_record(record, source) for record in records]
     errors: list[dict[str, Any]] = []
     skips: list[dict[str, Any]] = []
@@ -3332,14 +3332,15 @@ def _finalize_project_run(
     annotate_syndication(records)
     source_entries = _write_run_sources(run_dir, records)
     chunks = _build_chunks(records)
-    _write_jsonl(run_dir / "documents.jsonl", records)
-    _write_jsonl(run_dir / "documents.ndjson", records)
-    _write_jsonl(run_dir / "chunks.jsonl", chunks)
+    write_ndjson(run_dir / "documents.jsonl", records)
+    write_ndjson(run_dir / "documents.ndjson", records)
+    write_ndjson(run_dir / "chunks.jsonl", chunks)
     claim_count = write_run_claims(run_dir, records)
-    _write_jsonl(run_dir / "errors.jsonl", errors)
-    _write_json(
+    write_ndjson(run_dir / "errors.jsonl", errors)
+    write_json(
         run_dir / "source-health.json",
         {"schema_version": PROJECT_SCHEMA_VERSION, "sources": source_health},
+        sort_keys=True,
     )
     manifest = _run_manifest(
         config=config,
@@ -3352,13 +3353,15 @@ def _finalize_project_run(
         finished_at=finished_at,
         update_discovery=update_discovery,
     )
-    _write_json(run_dir / "manifest.json", manifest)
-    _write_json(run_dir / "corpus.manifest.json", _corpus_manifest(manifest, records, source_entries))
+    write_json(run_dir / "manifest.json", manifest, sort_keys=True)
+    write_json(
+        run_dir / "corpus.manifest.json", _corpus_manifest(manifest, records, source_entries), sort_keys=True
+    )
     atomic_write_text(run_dir / "sources.md", _sources_markdown(source_entries))
-    _write_json(run_dir / "local.pack.json", _local_pack(config, records, source_entries))
+    write_json(run_dir / "local.pack.json", _local_pack(config, records, source_entries), sort_keys=True)
     accounting = _run_accounting(config, fetch_stats)
-    _write_json(run_dir / "accounting.json", accounting)
-    _write_json(paths.manifests / f"{run_id}.json", manifest)
+    write_json(run_dir / "accounting.json", accounting, sort_keys=True)
+    write_json(paths.manifests / f"{run_id}.json", manifest, sort_keys=True)
     run_payload = {
         "schema_version": PROJECT_SCHEMA_VERSION,
         "project": config.name,
@@ -3412,7 +3415,7 @@ def _finalize_project_run(
         and not errors
         and all(item.get("status") in {"ok", "carried"} for item in source_health)
     )
-    _write_json(run_dir / "run.json", run_payload)
+    write_json(run_dir / "run.json", run_payload, sort_keys=True)
     # A changed config reaches docpull.yaml only with a successful run, written
     # together with the lock so a failed command leaves both untouched.
     if usable and pending_config is not None and not pin_lock:
@@ -3434,7 +3437,7 @@ def _finalize_project_run(
             save_config=pending_config is not None,
         )
         run_payload["context_lock_hash"] = lock_payload.get("lock_hash")
-        _write_json(run_dir / "run.json", run_payload)
+        write_json(run_dir / "run.json", run_payload, sort_keys=True)
     if usable:
         atomic_write_text(paths.latest_run, run_id + "\n")
     _index_run(project_root, config, run_payload, records, chunks, errors, source_health)
@@ -3513,7 +3516,7 @@ def _reconcile_locked_run(project_root: Path, config: ProjectConfig) -> str | No
     logger.warning("Reconciling interrupted finalization of run %s", run_id)
     if not run.get("context_lock_hash") and lock and lock.get("lock_hash"):
         run["context_lock_hash"] = lock["lock_hash"]
-        _write_json(run_dir / "run.json", run)
+        write_json(run_dir / "run.json", run, sort_keys=True)
     if not indexed:
         health = _read_json(run_dir / "source-health.json", default={"sources": []})
         sources = health.get("sources") if isinstance(health, dict) else None
@@ -3521,9 +3524,9 @@ def _reconcile_locked_run(project_root: Path, config: ProjectConfig) -> str | No
             project_root,
             config,
             run,
-            _read_jsonl(run_dir / "documents.jsonl"),
-            _read_jsonl(run_dir / "chunks.jsonl"),
-            _read_jsonl(run_dir / "errors.jsonl"),
+            read_ndjson(run_dir / "documents.jsonl", error=ProjectError),
+            read_ndjson(run_dir / "chunks.jsonl", error=ProjectError),
+            read_ndjson(run_dir / "errors.jsonl", error=ProjectError),
             sources if isinstance(sources, list) else [],
         )
     if latest_lags:
@@ -3621,7 +3624,7 @@ def save_project_config(root: Path, config: ProjectConfig) -> None:
             if source.get(field) is None:
                 source.pop(field, None)
     text = yaml.safe_dump(data, sort_keys=False)
-    _replace_atomically(paths.config, lambda target: target.write_text(text, encoding="utf-8"))
+    atomic_write_text(paths.config, text)
 
 
 def ensure_project_index(root: Path, config: ProjectConfig | None = None) -> Path:
@@ -4507,7 +4510,7 @@ def _read_run_records_for_lock(project_root: Path, run_id: str | None) -> list[d
         logger.warning("Ignoring lock run id %r: %s", run_id, err)
         return []
     records_path = run_dir / "documents.jsonl"
-    return _read_jsonl(records_path) if records_path.exists() else []
+    return read_ndjson(records_path, error=ProjectError) if records_path.exists() else []
 
 
 def _write_context_lock(
@@ -4598,7 +4601,7 @@ def _write_context_lock(
         # Rewrites of the same pinned run (exports) keep its sidecar pin.
         payload["vectors"] = previous["vectors"]
     payload["lock_hash"] = _context_lock_hash(payload)
-    _write_json(paths.context_lock, payload)
+    write_json(paths.context_lock, payload, sort_keys=True)
     if save_config:
         # Right after the lock, once everything that can be slow or fail is done. Were this
         # write to fail, the same command run again would still finish the job.
@@ -5793,50 +5796,6 @@ def _connect_index(path: Path) -> sqlite3.Connection:
     with contextlib.suppress(sqlite3.OperationalError):
         conn.execute("PRAGMA journal_mode=WAL")
     return conn
-
-
-def _replace_atomically(path: Path, write: Callable[[Path], object]) -> None:
-    """Write via a unique sibling temp file so a crash never leaves a truncated ``path``."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handle, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
-    os.close(handle)
-    temporary = Path(name)
-    try:
-        write(temporary)
-        replace_keeping_mode(temporary, path)
-    except BaseException:
-        temporary.unlink(missing_ok=True)
-        raise
-
-
-def _write_json(path: Path, payload: Any) -> None:
-    _replace_atomically(path, lambda target: write_json(target, payload, sort_keys=True))
-
-
-def _read_jsonl(path: Path) -> list[dict[str, Any]]:
-    if not path.exists():
-        raise ProjectError(f"Missing required file: {path}")
-    records: list[dict[str, Any]] = []
-    for index, line in enumerate(path.read_text(encoding="utf-8").split("\n"), start=1):
-        if not line.strip():
-            continue
-        try:
-            value = json.loads(line)
-        except json.JSONDecodeError as err:
-            raise ProjectError(f"Invalid JSONL in {path} line {index}: {err}") from err
-        if not isinstance(value, dict):
-            raise ProjectError(f"Invalid JSONL in {path} line {index}: expected object")
-        records.append(value)
-    return records
-
-
-def _write_jsonl(path: Path, records: list[dict[str, Any]]) -> None:
-    def write(target: Path) -> None:
-        with target.open("w", encoding="utf-8") as handle:
-            for record in records:
-                handle.write(json.dumps(record, ensure_ascii=False) + "\n")
-
-    _replace_atomically(path, write)
 
 
 def _new_run_id() -> str:

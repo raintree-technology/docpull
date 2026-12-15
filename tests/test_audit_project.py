@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 import docpull.project as project_module
+from docpull._jsonutil import write_ndjson
 from docpull.change_events import _line_opcodes, write_change_events
 from docpull.context_ci import ContextCIError, _resolve_target, _resolve_thresholds
 from docpull.pack_reader import load_pack
@@ -22,7 +23,6 @@ from docpull.project import (
     _connect_index,
     _reconcile_locked_run,
     _validate_context_lock,
-    _write_jsonl,
     init_project,
     load_project_config,
     project_paths,
@@ -155,7 +155,7 @@ def test_index_connection_uses_wal_and_busy_timeout(tmp_path: Path) -> None:
 
 def test_atomic_jsonl_leaves_no_temp_files(tmp_path: Path) -> None:
     target = tmp_path / "out.jsonl"
-    _write_jsonl(target, [{"a": 1}, {"b": 2}])
+    write_ndjson(target, [{"a": 1}, {"b": 2}])
     assert target.read_text().splitlines() == ['{"a": 1}', '{"b": 2}']
     assert [p.name for p in tmp_path.iterdir()] == ["out.jsonl"]
 

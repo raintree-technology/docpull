@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from ._fileutil import file_lock
+from ._jsonutil import read_ndjson
 from .frozen import FrozenArtifactError, _digest, stage_run_artifact
 from .headings import heading_index
 from .pack_tools import _search_score, _term_count
@@ -26,7 +27,6 @@ from .project import (
     _context_lock_hash,
     _read_context_lock,
     _read_json,
-    _read_jsonl,
     _safe_run_id,
     _validate_context_lock,
     find_project_root,
@@ -294,7 +294,7 @@ def _artifact_records(lock: dict[str, Any], store: Path) -> list[tuple[int, dict
             or run.get("project") != lock["project"]
         ):
             raise ContextQueryError("Frozen artifact does not match the locked run")
-        records = _read_jsonl(staged / "documents.ndjson")
+        records = read_ndjson(staged / "documents.ndjson", error=ProjectError)
     if sorted(str(row["content_hash"]) for row in records if row.get("content_hash")) != lock.get(
         "content_hashes"
     ) or _content_hash_summary(records) != lock.get("content_hash_summary"):

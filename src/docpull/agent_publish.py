@@ -7,6 +7,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from ._jsonutil import write_json
 from .pack_reader import PackReadError, load_pack
 from .pack_tools import build_citation_map, score_pack, score_pack_sources
 from .time_utils import utc_now_iso
@@ -62,7 +63,7 @@ def publish_agent_docs(pack_dir: Path | str, *, target: str = "agent-docs") -> d
             "ai_catalog": AI_CATALOG_FILENAME,
         },
     }
-    _write_json(root / "agent.publish.json", payload)
+    write_json(root / "agent.publish.json", payload, sort_keys=True, ensure_ascii=True)
     (root / "AGENT_CONTEXT.md").write_text(
         _agent_context_markdown(root, payload, citations, source_scores),
         encoding="utf-8",
@@ -72,7 +73,7 @@ def publish_agent_docs(pack_dir: Path | str, *, target: str = "agent-docs") -> d
     (root / "MCP_SNIPPETS.md").write_text(_mcp_snippets(root), encoding="utf-8")
     (root / "INSTALL.md").write_text(_install_markdown(root), encoding="utf-8")
     (root / "SOURCE_INDEX.md").write_text(_source_index_markdown(citations, source_scores), encoding="utf-8")
-    _write_json(root / AI_CATALOG_FILENAME, build_ai_catalog(root))
+    write_json(root / AI_CATALOG_FILENAME, build_ai_catalog(root), sort_keys=True, ensure_ascii=True)
     return payload
 
 
@@ -252,7 +253,3 @@ def _source_index_markdown(citations: dict[str, Any], source_scores: dict[str, A
         suffix = f" - {score.get('grade')} score={score.get('score')}" if score else ""
         lines.append(f"- [{source.get('citation_id')}] {source.get('title') or url} - {url}{suffix}")
     return "\n".join(lines).rstrip() + "\n"
-
-
-def _write_json(path: Path, payload: Any) -> None:
-    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")

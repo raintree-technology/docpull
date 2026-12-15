@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ._jsonutil import write_json
 from .time_utils import utc_now_iso
 
 logger = logging.getLogger(__name__)
@@ -275,9 +276,8 @@ def default_route_steps(
 
 def write_run_accounting(output_dir: Path, accounting: RunAccounting) -> Path:
     """Write ``run.accounting.json`` under ``output_dir``."""
-    output_dir.mkdir(parents=True, exist_ok=True)
     path = output_dir / ACCOUNTING_ARTIFACT
-    path.write_text(json.dumps(accounting.to_dict(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    write_json(path, accounting.to_dict())
     _reference_accounting_artifact(output_dir, path)
     return path
 
@@ -339,7 +339,7 @@ def _reference_accounting_from_pack_metadata(path: Path, relative: str) -> None:
     if artifacts.get("accounting") == relative:
         return
     artifacts["accounting"] = relative
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    write_json(path, data)
 
 
 def _jsonable(value: Any) -> Any:

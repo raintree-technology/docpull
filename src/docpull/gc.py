@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from ._fileutil import file_lock
+from ._jsonutil import write_json
 from .project import (
     _RUN_ID_RE,
     _SYNC_LOCK_FILENAME,
@@ -233,13 +234,7 @@ def load_holds(paths: ProjectPaths) -> dict[str, dict[str, Any]]:
 
 
 def _write_holds(paths: ProjectPaths, holds: dict[str, dict[str, Any]]) -> None:
-    path = _holds_path(paths)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(
-        json.dumps({"schema_version": 1, "holds": holds}, indent=2, sort_keys=True) + "\n", "utf-8"
-    )
-    os.replace(tmp, path)
+    write_json(_holds_path(paths), {"schema_version": 1, "holds": holds}, sort_keys=True, ensure_ascii=True)
 
 
 def add_hold(run_id: str, *, reason: str, root: Path | None = None) -> dict[str, Any]:

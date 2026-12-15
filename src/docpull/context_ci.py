@@ -489,7 +489,7 @@ def _project_without_run_report(target: dict[str, Any], thresholds: CIThresholds
 
 
 def _sidecar_gates(pack_dir: Path) -> list[dict[str, Any]]:
-    current_count = len(_read_ndjson(pack_dir / "documents.ndjson"))
+    current_count = len(read_ndjson(pack_dir / "documents.ndjson", error=ContextCIError))
     documents_sha256 = file_sha256(pack_dir / "documents.ndjson")
     manifest_count = _read_manifest_count(pack_dir)
     gates: list[dict[str, Any]] = []
@@ -716,7 +716,7 @@ def _max_age_gate(pack_dir: Path, thresholds: CIThresholds) -> dict[str, Any]:
     if thresholds.max_age_days is None:
         return _gate("max_age_days", "skip", "No max_age_days threshold configured.")
     fetched: list[datetime] = []
-    for record in _read_ndjson(pack_dir / "documents.ndjson"):
+    for record in read_ndjson(pack_dir / "documents.ndjson", error=ContextCIError):
         parsed = _parse_datetime(record.get("fetched_at"))
         if parsed:
             fetched.append(parsed)
@@ -834,10 +834,9 @@ def _build_report(
 
 
 def _write_ci_outputs(output_dir: Path, payload: dict[str, Any]) -> None:
-    output_dir.mkdir(parents=True, exist_ok=True)
     report_path = output_dir / "context-ci.report.json"
     markdown_path = output_dir / "CONTEXT_CI.md"
-    report_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    write_json(report_path, payload)
     markdown_path.write_text(_ci_markdown(payload), encoding="utf-8")
 
 
@@ -1098,10 +1097,6 @@ def _coalesce(*values: Any) -> Any:
     return None
 
 
-def _read_ndjson(path: Path) -> list[dict[str, Any]]:
-    return read_ndjson(path, error=ContextCIError)
-
-
 def _org_policy_gates(target: dict[str, Any], thresholds: CIThresholds) -> list[dict[str, Any]]:
     """``org_policy``: the locked run against a shared policy file. Skipped unless configured.
 
@@ -1130,9 +1125,7 @@ def _org_policy_gates(target: dict[str, Any], thresholds: CIThresholds) -> list[
     documents = root / ".docpull" / "runs" / str(run_id) / "documents.jsonl" if run_id else None
     records = []
     if documents is not None and documents.exists():
-        records = [
-            json.loads(line) for line in documents.read_text(encoding="utf-8").split("\n") if line.strip()
-        ]
+        records = read_ndjson(documents, error=ContextCIError)
     if not records:
         return [
             _gate("org_policy", "fail", f"Run {run_id} has no pages to check against {policy_path.name}.")

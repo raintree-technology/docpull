@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from ._jsonutil import write_json
 from .time_utils import utc_now_iso
 
 logger = logging.getLogger(__name__)
@@ -94,7 +95,7 @@ def build_reliance(root: Path | None = None, paths: list[Path] | None = None) ->
         "urls": by_url,
     }
     target = proj_paths.state / RELIANCE_FILENAME
-    target.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    write_json(target, payload)
     return payload
 
 

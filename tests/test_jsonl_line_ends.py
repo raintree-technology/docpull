@@ -12,13 +12,11 @@ from docpull import (
     basis,
     claims,
     eval_grade,
-    graph,
     hub,
     impact,
     inventory,
     monitor,
     output_contract,
-    readiness,
 )
 from docpull._jsonutil import read_ndjson
 from docpull.integrations._records import _iter_jsonl_records
@@ -54,11 +52,10 @@ def test_readers_split_records_on_newline_only(tmp_path: Path, separator: str) -
     path = tmp_path / "documents.ndjson"
     path.write_text(json.dumps(record, ensure_ascii=False) + "\n", encoding="utf-8")
     assert read_ndjson(path, error=ValueError) == [record]
-    assert graph._read_ndjson(path) == [record]
     assert eval_grade._read_jsonl(path) == [record]
     assert eval_grade._line_count(path) == 1
-    assert impact._read_records(path) == [record]
-    assert readiness._read_jsonl_lenient(path) == [record]
+    assert impact._target_corpus(root=None, run_id=None, pack_dir=tmp_path)[1] == [record]
+    assert read_ndjson(path, lenient=True) == [record]
     assert output_contract._read_records(tmp_path) == [record]
     assert monitor._monitor_records_by_url(path) == {A: [record]}
     assert len(list(_iter_jsonl_records(path))) == 1

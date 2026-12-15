@@ -15,6 +15,7 @@ import logging
 from pathlib import Path
 from typing import Any, Literal
 
+from ._jsonutil import iter_ndjson, write_json, write_ndjson
 from .pack_reader import LocalPack, PackReadError, load_pack
 from .time_utils import utc_now_iso
 
@@ -139,14 +140,12 @@ def write_basis(
 ) -> dict[str, Any]:
     """Write normalized v2 basis records as deterministic JSONL plus a report."""
 
-    path.parent.mkdir(parents=True, exist_ok=True)
     normalized = [normalize_basis_record(record) for record in records]
-    lines = "".join(json.dumps(record, sort_keys=True) + "\n" for record in normalized)
-    path.write_text(lines, encoding="utf-8")
+    write_ndjson(path, normalized, sort_keys=True, ensure_ascii=True)
     report = basis_report(normalized, path=path, min_supported_ratio=min_supported_ratio)
     report_path = path.with_name("basis.report.json")
     markdown_path = path.with_name("BASIS.md")
-    report_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    write_json(report_path, report, sort_keys=True, ensure_ascii=True)
     markdown_path.write_text(basis_markdown(report, normalized), encoding="utf-8")
     return report
 
@@ -154,18 +153,7 @@ def write_basis(
 def read_basis(path: Path) -> list[dict[str, Any]]:
     if not path.exists():
         return []
-    records: list[dict[str, Any]] = []
-    for index, line in enumerate(path.read_text(encoding="utf-8").split("\n"), start=1):
-        if not line.strip():
-            continue
-        try:
-            value = json.loads(line)
-        except json.JSONDecodeError as err:
-            raise BasisError(f"Invalid basis NDJSON in {path} line {index}: {err}") from err
-        if not isinstance(value, dict):
-            raise BasisError(f"Invalid basis NDJSON in {path} line {index}: expected object")
-        records.append(normalize_basis_record(value))
-    return records
+    return [normalize_basis_record(value) for value in iter_ndjson(path, error=BasisError)]
 
 
 def basis_report(

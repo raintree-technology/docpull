@@ -25,14 +25,15 @@ from urllib.parse import urljoin, urlsplit
 import aiohttp
 
 from . import __version__
+from ._fileutil import atomic_write_bytes
 from ._fileutil import file_sha256 as _sha256_file
+from ._jsonutil import read_ndjson, write_json
 from .context_query import _STOPWORDS
 from .conversion.chunking import _split_on_headings, _strip_frontmatter
 from .http.client import _ValidatedResolver
 from .project import (
     ProjectError,
     _read_context_lock,
-    _read_jsonl,
     _run_dir_for_id,
     find_project_root,
     project_paths,
@@ -62,17 +63,6 @@ def default_index_dir() -> Path:
     return Path(data_home) / "docpull" / "index"
 
 
-def _write_atomic(target: Path, data: bytes) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=target.parent, suffix=".tmp", delete=False) as handle:
-        handle.write(data)
-        temporary = Path(handle.name)
-    try:
-        os.replace(temporary, target)
-    finally:
-        temporary.unlink(missing_ok=True)
-
-
 def _headings(content: str) -> list[str]:
     _, body = _strip_frontmatter(content)
     return [heading.lstrip("#").strip() for heading, _ in _split_on_headings(body) if heading]
@@ -85,7 +75,7 @@ def _locked_rows(root: Path) -> list[tuple[str, str, str, str, str, str | None, 
         raise DiscoveryIndexError(f"No locked run in {root}; run `docpull sync` first")
     _, run_dir = _run_dir_for_id(paths, lock["run_id"])
     rows = []
-    for record in _read_jsonl(run_dir / "documents.jsonl"):
+    for record in read_ndjson(run_dir / "documents.jsonl", error=ProjectError):
         url = record.get("url")
         content = record.get("content")
         if not isinstance(url, str) or urlsplit(url).scheme != "https" or not isinstance(content, str):
@@ -159,7 +149,7 @@ def build_shard(project_roots: list[Path], out_dir: Path, name: str) -> dict[str
     manifest = json.loads(manifest_path.read_text()) if manifest_path.is_file() else {}
     shards = [s for s in manifest.get("shards", []) if isinstance(s, dict) and s.get("name") != name]
     manifest = {"schema_version": SCHEMA_VERSION, "shards": sorted([*shards, entry], key=lambda s: s["name"])}
-    _write_atomic(manifest_path, (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode())
+    write_json(manifest_path, manifest, sort_keys=True, ensure_ascii=True)
     return entry
 
 
@@ -249,10 +239,10 @@ async def pull(
         data = await _fetch_bytes(entry["url"], entry["bytes"])
         if hashlib.sha256(data).hexdigest() != entry["sha256"]:
             raise DiscoveryIndexError(f"sha256 mismatch for shard {entry['name']}; nothing installed for it")
-        _write_atomic(target, data)
+        atomic_write_bytes(target, data)
         downloaded.append(entry["name"])
     local = {"schema_version": SCHEMA_VERSION, "source": manifest_url, "shards": [e for e, _ in targets]}
-    _write_atomic(index_dir / MANIFEST_NAME, (json.dumps(local, indent=2, sort_keys=True) + "\n").encode())
+    write_json(index_dir / MANIFEST_NAME, local, sort_keys=True, ensure_ascii=True)
     return {
         "index_dir": str(index_dir),
         "downloaded": downloaded,

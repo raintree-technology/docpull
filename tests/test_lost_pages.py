@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from docpull import project as project_module
+from docpull._jsonutil import read_ndjson
 from docpull.project import ProjectError, sync_project
 from tests.offline_site import edit_config, install_site, lock, make_project, page, run_urls
 
@@ -73,7 +74,7 @@ def test_one_refused_page_keeps_its_place_in_the_lock(
     run = sync_project(root=tmp_path, run_id="r2")
     assert (run["status"], run["complete"]) == ("partial", False)
     assert (run["summary"]["failed_count"], run["summary"]["skipped_count"]) == (1, 0)
-    error = project_module._read_jsonl(tmp_path / ".docpull/runs/r2/errors.jsonl")[0]
+    error = read_ndjson(tmp_path / ".docpull/runs/r2/errors.jsonl")[0]
     assert (error["url"], error["status_code"]) == (A + "1", status_code)
     assert lock(tmp_path)["run_id"] == "r1"
 

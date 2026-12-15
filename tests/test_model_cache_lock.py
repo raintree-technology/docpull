@@ -22,7 +22,7 @@ MAX_RUNS = 2
 
 @dataclass(frozen=True)
 class Impl:
-    atomic_writes: bool = True  # _replace_atomically in save_project_config/_write_json
+    atomic_writes: bool = True  # atomic_write_text/write_json in save_project_config and lock writes
     gate_on_success: bool = True  # _finalize_project_run: only status == "success" moves the lock
     gate_on_complete: bool = True  # scoped / source-dropping runs keep the old pin
     dry_run_pure: bool = True  # dry run neither refreshes discovery nor saves config
