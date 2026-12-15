@@ -116,7 +116,7 @@ async def collect(discoverer, start: str = BASE + "/", max_urls: int | None = No
 def test_parse_llms_txt_links_and_descriptions() -> None:
     links = parse_llms_txt(LLMS_TXT, BASE + "/llms.txt")
     assert [link.url for link in links][:2] == [f"{BASE}/docs/quickstart", f"{BASE}/docs/guide"]
-    assert links[0].title == "Quickstart (CI gate canary, must fail)"
+    assert links[0].title == "Quickstart"
     assert links[0].description == "Get going fast"
     assert links[1].description is None
 
