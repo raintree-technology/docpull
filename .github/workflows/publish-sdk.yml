@@ -29,7 +29,11 @@ env:
   TURBO_TELEMETRY_DISABLED: "1"
 
 jobs:
+  validate:
+    uses: ./.github/workflows/ci.yml
+
   publish:
+    needs: validate
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
@@ -123,7 +127,7 @@ jobs:
               install_status=$?
             fi
             printf '%s\n' "$output"
-            if ! printf '%s\n' "$output" | grep -Eq '^npm (error|ERR!) code (ETARGET|E404|E408|E429|E500|E502|E503|E504|ECONNRESET|ETIMEDOUT|EAI_AGAIN)$'; then
+            if ! grep -Eq '^npm (error|ERR!) code (ETARGET|E404|E408|E429|E500|E502|E503|E504|ECONNRESET|ETIMEDOUT|EAI_AGAIN)$' <<<"$output"; then
               exit "$install_status"
             fi
             if [ "$attempt" = 31 ]; then

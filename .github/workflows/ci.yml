@@ -1,0 +1,54 @@
+name: CI
+
+# One required gate: lint, typecheck, Python and JS tests (`bun run validate`).
+# The publish workflows call this too, so a tag cannot ship a failing commit.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  # In a workflow_call, github.workflow is the caller's name, so each caller
+  # gets its own group and publish runs never cancel each other.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Telemetry off for every tool the jobs run (ENGINEERING-TOOL-TELEMETRY).
+  DO_NOT_TRACK: "1"
+  GH_TELEMETRY: "0"
+  NEXT_TELEMETRY_DISABLED: "1"
+  TURBO_TELEMETRY_DISABLED: "1"
+  MISE_LOCKED: "1"
+  UV_VERSION: "0.13.4"
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db
+        with:
+          version: 2026.7.1
+          install: true
+          cache: true
+      - name: Install uv
+        run: python -m pip install "uv==$UV_VERSION"
+
+      - name: Install Python dependencies
+        run: uv sync --locked --all-extras
+
+      - name: Install JS dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Validate
+        run: bun run validate

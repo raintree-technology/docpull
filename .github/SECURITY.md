@@ -26,5 +26,6 @@ development devices.
 ## Supply Chain Security
 
 - Python dependencies in `pyproject.toml` declare supported minimum versions; JavaScript SDK dependencies are pinned in `bun.lock`.
-- Automated scanning runs in `.github/workflows/security.yml` and executes `pip-audit`, `bandit`, and `bun audit`.
-- Targeted security regression tests run alongside those audits to catch SSRF, credential-scoping, robots, and indexing regressions before merge.
+- Dependabot opens update PRs for the `uv` and `bun` lockfiles.
+- Every PR and push to `main` runs `bun run validate` in `.github/workflows/ci.yml`, including the SSRF, credential-scoping, robots, and indexing regression tests. Publishing runs the same gate first.
+- `pip-audit` and `bandit` are dev extras for local audits: `uv run --extra dev pip-audit` and `uv run --extra dev bandit -c pyproject.toml -r src`.
