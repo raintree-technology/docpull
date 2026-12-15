@@ -12,6 +12,8 @@ from datetime import date
 from pathlib import Path
 from typing import Any, cast
 
+from docpull._fileutil import atomic_write_text
+from docpull._jsonutil import write_json
 from pydantic import TypeAdapter, ValidationError
 
 from .adapters import (
@@ -237,17 +239,13 @@ def _stale_citations(args: argparse.Namespace) -> int:
                 run_stale_citation_benchmark(Path(scratch), seed=seed, semantic=not args.no_semantic)
             )
     markdown = "\n".join(stale_citation_markdown(report) for report in reports)
-    (args.output_dir / "report.json").write_text(
-        _json.dumps(reports, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
+    write_json(args.output_dir / "report.json", reports, sort_keys=True, ensure_ascii=True)
     (args.output_dir / "REPORT.md").write_text(markdown, encoding="utf-8")
     print(_json.dumps(reports, indent=2, sort_keys=True) if args.json else markdown)
     return 0
 
 
 def _stale_citations_wayback(args: argparse.Namespace) -> int:
-    import json as _json
-
     from .wayback_history import run_wayback_benchmark, wayback_markdown
 
     args.work_dir.mkdir(parents=True, exist_ok=True)
@@ -259,9 +257,7 @@ def _stale_citations_wayback(args: argparse.Namespace) -> int:
         semantic=not args.no_semantic,
     )
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    (args.output_dir / "report.json").write_text(
-        _json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
+    write_json(args.output_dir / "report.json", report, sort_keys=True, ensure_ascii=True)
     markdown = wayback_markdown(report)
     (args.output_dir / "REPORT.md").write_text(markdown, encoding="utf-8")
     print(markdown)
@@ -371,12 +367,10 @@ def main(argv: list[str] | None = None) -> int:
             return _compare(args)
         if args.action == "audit-scorer":
             payload = audit_scorer(args.report, args.labels)
-            serialized = json.dumps(payload, indent=2) + "\n"
             if args.output:
-                args.output.parent.mkdir(parents=True, exist_ok=True)
-                args.output.write_text(serialized, encoding="utf-8")
+                write_json(args.output, payload, ensure_ascii=True)
             else:
-                print(serialized, end="")
+                print(json.dumps(payload, indent=2))
             return 0
         if args.action == "review":
             session = ReviewSession(
@@ -547,12 +541,11 @@ def _schema(kind: str, output: Path | None) -> int:
         "comparison": TypeAdapter(ComparisonReport),
         "claim": TypeAdapter(ClaimReadinessReport),
     }
-    payload = json.dumps(adapters[kind].json_schema(), indent=2)
+    schema = adapters[kind].json_schema()
     if output:
-        output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(payload + "\n", encoding="utf-8")
+        write_json(output, schema, ensure_ascii=True)
     else:
-        print(payload)
+        print(json.dumps(schema, indent=2))
     return 0
 
 
@@ -714,8 +707,7 @@ def _compare(args: argparse.Namespace) -> int:
     comparison = compare_reports(args.reports, equivalence_margin=args.equivalence_margin)
     markdown = comparison_markdown(comparison)
     if args.output:
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(comparison.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        atomic_write_text(args.output, comparison.model_dump_json(indent=2) + "\n")
     if args.markdown:
         args.markdown.parent.mkdir(parents=True, exist_ok=True)
         args.markdown.write_text(markdown, encoding="utf-8")
@@ -733,8 +725,7 @@ def _baseline(args: argparse.Namespace) -> int:
         return 0
     result, passed = check_baseline(args.report, args.baseline)
     if args.output:
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        write_json(args.output, result, ensure_ascii=True)
     print(json.dumps(result, indent=2))
     return 0 if passed else 1
 
@@ -759,8 +750,7 @@ def _claim(args: argparse.Namespace) -> int:
     )
     markdown = claim_readiness_markdown(result)
     if args.output:
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(result.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        atomic_write_text(args.output, result.model_dump_json(indent=2) + "\n")
     if args.markdown:
         args.markdown.parent.mkdir(parents=True, exist_ok=True)
         args.markdown.write_text(markdown, encoding="utf-8")

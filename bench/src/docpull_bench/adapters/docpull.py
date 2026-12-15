@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import unquote, urlparse
 
+from docpull._jsonutil import iter_ndjson
+
 from ..lifecycle import run_lifecycle_case
 from ..models import (
     ArtifactRecord,
@@ -671,10 +673,7 @@ def _read_records(path: Path) -> list[ArtifactRecord]:
     if not path.exists() or path.stat().st_size > MAX_ARTIFACT_BYTES:
         return []
     records = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        payload: dict[str, Any] = json.loads(line)
+    for payload in iter_ndjson(path):
         metadata = {key: value for key, value in payload.items() if key not in {"url", "title", "content"}}
         records.append(
             ArtifactRecord(

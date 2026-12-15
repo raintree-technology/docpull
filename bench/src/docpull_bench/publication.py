@@ -13,6 +13,9 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from docpull._fileutil import atomic_write_text
+from docpull._jsonutil import write_json
+
 from .comparison import compare_reports, comparison_markdown
 from .integrity import file_sha256, load_portable_report, strict_json_file
 from .models import BenchmarkSuite, ComparisonReport, PortableReport
@@ -116,7 +119,7 @@ def _write_publication(
                 ]
             }
         )
-        destination.write_text(public.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        atomic_write_text(destination, public.model_dump_json(indent=2) + "\n")
         sources.append(
             {
                 "system": report.manifest.system,
@@ -127,7 +130,7 @@ def _write_publication(
         )
 
     (output_dir / "suite.yaml").write_bytes(suite_path.read_bytes())
-    (output_dir / "comparison.json").write_text(comparison.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    atomic_write_text(output_dir / "comparison.json", comparison.model_dump_json(indent=2) + "\n")
     (output_dir / "COMPARISON.md").write_text(comparison_markdown(comparison), encoding="utf-8")
     (output_dir / "METHODOLOGY.md").write_text(
         _methodology(
@@ -162,9 +165,7 @@ def _write_publication(
         "unavailable_systems": unavailable_rows,
         "files": hashes,
     }
-    (output_dir / "publication.manifest.json").write_text(
-        json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
+    write_json(output_dir / "publication.manifest.json", manifest, sort_keys=True, ensure_ascii=True)
 
 
 def sign_publication(bundle: Path, *, key: str | None = None) -> Path:

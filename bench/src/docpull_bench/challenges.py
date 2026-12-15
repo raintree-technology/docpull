@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
+from docpull._fileutil import atomic_write_text
 from pydantic import Field, model_validator
 
 from .claims import gold_hash
@@ -161,8 +162,7 @@ def export_blinded_challenge(
         case_count=len(suite.cases),
         held_case_ids=sorted(case.id for case in held_cases),
     )
-    manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    manifest_path.write_text(manifest.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    atomic_write_text(manifest_path, manifest.model_dump_json(indent=2) + "\n")
     return manifest
 
 
@@ -246,8 +246,7 @@ def seal_blinded_gold(
         ciphertext_sha256=_file_sha256(ciphertext_path),
         ciphertext_path=str(ciphertext_path),
     )
-    manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    manifest_path.write_text(artifact.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    atomic_write_text(manifest_path, artifact.model_dump_json(indent=2) + "\n")
     return artifact
 
 
