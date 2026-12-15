@@ -94,7 +94,7 @@ async def _execute_acquisition_workflow(
                 if warning is not None:
                     warnings.append(warning)
             stats = fetcher.stats
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:  # noqa: BLE001 - workflow boundary: any failure is recorded as a workflow_error
         stats = FetchStats(pages_failed=1)
         failures.append(
             workflow_failure_from_mapping(

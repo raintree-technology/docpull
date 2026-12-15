@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import logging
 import platform
 import re
 import subprocess  # nosec B404
@@ -28,6 +29,8 @@ from pathlib import Path
 from typing import Any
 
 from .time_utils import utc_now_iso
+
+logger = logging.getLogger(__name__)
 
 HUB_SCHEMA_VERSION = 1
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
@@ -69,7 +72,8 @@ def project_summary(root: Path) -> dict[str, Any]:
                 claims[str(claim["claim_id"])] = str(claim["value_key"])
     try:
         reliance = build_reliance(root)
-    except (ProjectError, OSError, ValueError):
+    except (ProjectError, OSError, ValueError) as err:
+        logger.warning("Publishing without a reliance index: %s", err)
         reliance = {"claims": {}, "urls": {}}
     return {
         "schema_version": HUB_SCHEMA_VERSION,

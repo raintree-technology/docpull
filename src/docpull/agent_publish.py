@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
 from .pack_reader import PackReadError, load_pack
 from .pack_tools import build_citation_map, score_pack, score_pack_sources
 from .time_utils import utc_now_iso
+
+logger = logging.getLogger(__name__)
 
 PUBLISH_SCHEMA_VERSION = 1
 AI_CATALOG_FILENAME = "ai-catalog.json"
@@ -129,7 +132,9 @@ def _openapi_specs(root: Path) -> list[Path]:
 def _openapi_title(path: Path) -> str | None:
     try:
         spec = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError) as err:
+        # The caller falls back to a generic title.
+        logger.debug("Could not read OpenAPI title from %s: %s", path, err)
         return None
     info = spec.get("info") if isinstance(spec, dict) else None
     title = info.get("title") if isinstance(info, dict) else None

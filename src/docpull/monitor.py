@@ -255,7 +255,7 @@ def run_monitor_cli(argv: list[str] | None = None) -> int:
     except (MonitorError, LocalWorkflowError, PackToolError) as err:
         console.print("[red]Monitor error:[/red] " + escape(str(err)))
         return 1
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:  # noqa: BLE001 - CLI boundary: report any failure and exit 1
         console.print("[red]Monitor failed:[/red] " + escape(str(err)))
         return 1
     return 1

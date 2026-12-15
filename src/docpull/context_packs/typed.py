@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 from collections.abc import Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -29,6 +30,8 @@ from ..security.robots import RobotsChecker
 from ..security.url_validator import UrlValidator
 from ..time_utils import parse_persisted_datetime, utc_now, utc_now_iso
 from .common import ContextPackRun, _write_workflow_contract_files, artifact_ref, write_json
+
+logger = logging.getLogger(__name__)
 
 PrepareLevel = Literal["raw", "agent", "eval"]
 OfficialSourceContract = Literal["arxiv_api", "crossref_api", "ncbi_eutils", "mediawiki_rest"]
@@ -213,7 +216,9 @@ class TypedHttpCache:
                 content_type=str(payload["content_type"]),
                 status_code=int(payload["status_code"]),
             )
-        except Exception:
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as err:
+            # A corrupt or old-format cache entry is a cache miss; the caller refetches.
+            logger.debug("Ignoring unreadable typed HTTP cache entry %s: %s", path, err)
             return None
 
     def set(

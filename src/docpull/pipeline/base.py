@@ -223,7 +223,7 @@ class FetchPipeline:
         for step in self.steps:
             try:
                 ctx = await step.execute(ctx, tracking_emit if emit else None)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - step boundary: any step failure becomes a FAILED PipelineResult
                 ctx.mark_failed(f"{step.name}: {e}")
 
                 # Fetch/save steps emit their own detailed FETCH_FAILED before re-raising.

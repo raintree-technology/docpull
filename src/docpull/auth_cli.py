@@ -89,7 +89,7 @@ def run_auth_cli(argv: list[str] | None = None) -> int:
     except AuthCliError as err:
         console.print("[red]Auth error:[/red] " + escape(str(err)))
         return 1
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:  # noqa: BLE001 - CLI boundary: report any failure and exit 1
         console.print("[red]Auth check failed:[/red] " + escape(str(err)))
         return 1
     return 1

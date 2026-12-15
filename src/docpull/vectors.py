@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -34,6 +35,8 @@ _BATCH = 64
 
 Embedder = Callable[[list[str]], list[list[float]]]
 K = TypeVar("K", bound=Hashable)
+
+logger = logging.getLogger(__name__)
 
 
 class VectorSearchError(RuntimeError):
@@ -296,7 +299,8 @@ def sidecar_matches(path: Path, entry: dict[str, Any]) -> bool:
             if conn.execute("PRAGMA user_version").fetchone()[0] != SIDECAR_SCHEMA:
                 return False
             rows = list(_sidecar_rows(conn))
-    except sqlite3.Error:
+    except sqlite3.Error as err:
+        logger.debug("Vector sidecar %s is unreadable; treating it as stale: %s", path, err)
         return False
     sha, count = sidecar_digest(rows)
     return (

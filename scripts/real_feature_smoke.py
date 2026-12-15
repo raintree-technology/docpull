@@ -339,7 +339,7 @@ class RealFeatureSmoke:
             try:
                 candidate.relative_to(pack_dir.resolve())
             except ValueError:
-                continue
+                continue  # output_path escapes the pack; never read it
             if candidate.exists():
                 records.append({**item, "content": candidate.read_text(encoding="utf-8", errors="replace")})
         return records

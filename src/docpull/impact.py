@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import logging
 import math
 import os
 import re
@@ -41,6 +42,8 @@ from rich.markup import escape
 
 from ._jsonutil import write_json
 from .time_utils import utc_now_iso
+
+logger = logging.getLogger(__name__)
 
 ImpactStatus = Literal["valid", "stale", "contradicted", "reworded", "broken"]
 FailOn = Literal["stale", "contradicted", "broken", "none"]
@@ -183,7 +186,8 @@ def _mark_aged(items: list[dict[str, Any]], by_url: dict[str, dict[str, Any]], p
 
     try:
         config = load_project_config(project_root)
-    except ProjectError:
+    except ProjectError as err:
+        logger.warning("Cannot check staleness without the project config: %s", err)
         return 0
     policies = {source.name: config.source_stale_after(source)[0] for source in config.sources}
     content_policies = {source.name: config.source_max_content_age(source) for source in config.sources}

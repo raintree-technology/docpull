@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import tempfile
@@ -30,6 +31,8 @@ from .typed import (
     write_typed_pack,
 )
 from .typed_models import PaperMetadataArtifact
+
+logger = logging.getLogger(__name__)
 
 PAPER_WORKFLOW = "paper-pack"
 DEFAULT_PAPER_OUTPUT_DIR = Path("packs/papers")
@@ -347,7 +350,8 @@ def _pubmed_references(pmid: str) -> list[dict[str, Any]]:
         url += "&api_key=" + quote(api_key, safe="")
     try:
         response = read_https_text(url, accept="application/json", source_contract="ncbi_eutils")
-    except ValueError:
+    except ValueError as err:
+        logger.warning("PubMed references unavailable for %s: %s", pmid, err)
         return []
     payload = json.loads(response.text)
     linksets = payload.get("linksets") if isinstance(payload, dict) else []

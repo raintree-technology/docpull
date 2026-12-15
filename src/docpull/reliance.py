@@ -16,11 +16,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import sys
 from pathlib import Path
 from typing import Any
 
 from .time_utils import utc_now_iso
+
+logger = logging.getLogger(__name__)
 
 RELIANCE_SCHEMA_VERSION = 1
 RELIANCE_FILENAME = "reliance.json"
@@ -31,14 +34,21 @@ def _citations_in(path: Path) -> list[dict[str, Any]]:
 
     try:
         citations, _basis = _load_inputs([path], [])
-    except ImpactError:
+    except ImpactError as err:
+        logger.warning("Skipping citations file %s: %s", path, err)
         return []
     return citations
 
 
 def build_reliance(root: Path | None = None, paths: list[Path] | None = None) -> dict[str, Any]:
     from .claims import claims_in_span, run_claims
-    from .project import _run_dir_for_id, find_project_root, load_project_config, project_paths
+    from .project import (
+        ProjectError,
+        _run_dir_for_id,
+        find_project_root,
+        load_project_config,
+        project_paths,
+    )
 
     project_root = find_project_root(root or Path.cwd())
     config = load_project_config(project_root)
@@ -69,7 +79,8 @@ def build_reliance(root: Path | None = None, paths: list[Path] | None = None) ->
             if run_id not in claims_by_run:
                 try:
                     _, run_dir = _run_dir_for_id(proj_paths, run_id)
-                except Exception:  # noqa: BLE001 - unknown or unsafe run ids are skipped
+                except ProjectError as err:
+                    logger.warning("Skipping citations in %s with unusable run id %r: %s", label, run_id, err)
                     claims_by_run[run_id] = []
                     continue
                 claims_by_run[run_id] = run_claims(run_dir) if run_dir.exists() else []
@@ -95,7 +106,8 @@ def load_reliance(project_root: Path) -> dict[str, Any] | None:
         return None
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError) as err:
+        logger.warning("Ignoring unreadable reliance index %s: %s", path, err)
         return None
     return value if isinstance(value, dict) else None
 

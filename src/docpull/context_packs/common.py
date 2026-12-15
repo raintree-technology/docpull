@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
+import aiohttp
 from bs4 import BeautifulSoup
 
 from ..accounting import RunAccounting, default_route_steps, write_run_accounting
@@ -830,9 +831,7 @@ async def fetch_asset(
         )
     except UnsafeDownloadError as err:
         return AssetRef(safe_url, kind, source_url, status="rejected", warning=str(err)[:200])
-    except (OSError, TimeoutError, ValueError) as err:
-        return AssetRef(safe_url, kind, source_url, status="failed", warning=str(err)[:200])
-    except Exception as err:  # noqa: BLE001
+    except (aiohttp.ClientError, OSError, TimeoutError, ValueError) as err:
         return AssetRef(safe_url, kind, source_url, status="failed", warning=str(err)[:200])
 
 

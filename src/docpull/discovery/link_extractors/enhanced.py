@@ -93,7 +93,7 @@ class EnhancedLinkExtractor(StaticLinkExtractor):
 
         try:
             soup = BeautifulSoup(html, "html.parser")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - bs4 raises arbitrary errors on hostile markup
             logger.debug(f"Failed to parse HTML: {e}")
             return []
 
@@ -175,7 +175,7 @@ class EnhancedLinkExtractor(StaticLinkExtractor):
                 urls = self._extract_urls_from_json(data, base_url)
                 links.extend(urls)
             except json.JSONDecodeError:
-                continue
+                continue  # malformed JSON-LD on a page is common; it only loses those links
 
         return links
 
@@ -243,7 +243,7 @@ class EnhancedLinkExtractor(StaticLinkExtractor):
 
         try:
             absolute_url = urljoin(base_url, href)
-        except Exception as err:
+        except ValueError as err:
             logger.debug("Could not resolve href %r against %s: %s", href, base_url, err)
             return None
 

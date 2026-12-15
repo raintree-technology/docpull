@@ -652,7 +652,7 @@ def _run_cli(
                 "NO_PROXY": "",
             }
         )
-    process = subprocess.run(  # noqa: S603 - fixed interpreter and public CLI arguments
+    process = subprocess.run(
         command,
         cwd=cwd,
         env=process_env,

@@ -1050,7 +1050,7 @@ class Fetcher:
                         self._cache_manager.frontier.mark_processing(url)
                     result = await pipeline.execute_result(url, output_path, emit=emit)
                     ctx = result.ctx
-                except Exception as err:  # noqa: BLE001
+                except Exception as err:  # noqa: BLE001 - worker isolation: any pipeline failure becomes a FETCH_FAILED event
                     await event_queue.put(
                         FetchEvent(
                             type=EventType.FETCH_FAILED,
@@ -1070,7 +1070,7 @@ class Fetcher:
 
                 try:
                     self._record_result(url, output_path, ctx)
-                except Exception as err:  # noqa: BLE001
+                except Exception as err:  # noqa: BLE001 - stored and re-raised once the queue drains
                     # A dead worker would leave the discoverer blocked on a full queue.
                     worker_errors.append(err)
                     self._cancelled = True

@@ -22,6 +22,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import logging
 import re
 import tempfile
 from collections.abc import Callable
@@ -42,6 +43,8 @@ from .registry import (
     export_recipe,
     sign_index,
 )
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_PAGES = 300
 
@@ -105,7 +108,8 @@ def _latest_recipe(out: Path, entry: dict[str, Any] | None) -> Recipe | None:
     path = out / str(version.get("path"))
     try:
         return Recipe.model_validate_json(path.read_bytes())
-    except (OSError, ValidationError):
+    except (OSError, ValidationError) as err:
+        logger.warning("Previous recipe %s is unreadable; diffing against nothing: %s", path, err)
         return None
 
 
@@ -264,7 +268,9 @@ def verify_publisher(domain: str, pack_name: str) -> bool:
     try:
         raw = asyncio.run(_fetch_bytes(f"https://{domain}{PUBLISHER_PROOF_PATH}", 65_536))
         data = json.loads(raw)
-    except (DiscoveryIndexError, json.JSONDecodeError, UnicodeDecodeError):
+    except (DiscoveryIndexError, json.JSONDecodeError, UnicodeDecodeError) as err:
+        # Most domains publish no proof file; that just means the pack is not vouched for.
+        logger.debug("No publisher proof for %s: %s", domain, err)
         return False
     packs = data.get("packs") if isinstance(data, dict) else None
     return isinstance(packs, list) and pack_name in packs

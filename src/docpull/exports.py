@@ -375,7 +375,7 @@ def run_export_cli(argv: list[str] | None = None) -> int:
     except (ExportError, PackReadError) as err:
         console.print("[red]Export error:[/red] " + escape(str(err)))
         return 1
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:  # noqa: BLE001 - CLI boundary: report any failure and exit 1
         console.print("[red]Export failed:[/red] " + escape(str(err)))
         return 1
     console.print(

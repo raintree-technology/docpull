@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import html
 import json
+import logging
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -35,6 +36,8 @@ from ..security.url_validator import UrlValidator
 from ..time_utils import utc_now, utc_now_iso
 from .common import ContextPackError, artifact_ref, write_json
 from .common import local_name as _local_name
+
+logger = logging.getLogger(__name__)
 
 FEED_WORKFLOW = "feed-pack"
 DEFAULT_FEED_OUTPUT_DIR = Path("packs/feed")
@@ -387,7 +390,8 @@ def _feed_links_from_html(text: str, base_url: str) -> list[str]:
         return []
     try:
         soup = BeautifulSoup(text, "html.parser")
-    except Exception:
+    except Exception as err:  # noqa: BLE001 - bs4 can raise arbitrary errors on hostile HTML; no feed links found
+        logger.debug("Could not parse HTML from %s for feed links: %s", base_url, err)
         return []
     feed_types = {
         "application/rss+xml",

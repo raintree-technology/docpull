@@ -255,7 +255,7 @@ def validate_pack_contract(
         pack = load_pack(root)
         documents = list(pack.documents)
         citation_payload = pack.citations_payload()
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:  # noqa: BLE001 - any loader failure on a malformed pack is reported as an issue
         load_error = str(err)
         citation_payload = {"sources": []}
         issues.append(_issue("pack_load_failed", f"Pack could not be loaded: {load_error}"))

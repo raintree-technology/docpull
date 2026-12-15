@@ -463,7 +463,8 @@ def _indexed_passages(
                     "WHERE passages_fts MATCH ?",
                     (match,),
                 ).fetchall()
-    except sqlite3.Error:
+    except sqlite3.Error as err:
+        _log.debug("Query index %s unreadable; scanning the artifact: %s", path, err)
         return None
     passages = [dict(row) for row in rows]
     for passage in passages:

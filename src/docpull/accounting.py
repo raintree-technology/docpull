@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -11,6 +12,8 @@ from pathlib import Path
 from typing import Any
 
 from .time_utils import utc_now_iso
+
+logger = logging.getLogger(__name__)
 
 ACCOUNTING_SCHEMA_VERSION = 1
 ACCOUNTING_ARTIFACT = "run.accounting.json"
@@ -309,7 +312,8 @@ def _reference_accounting_from_agent_context(path: Path, relative: str) -> None:
         return
     try:
         content = path.read_text(encoding="utf-8")
-    except OSError:
+    except OSError as err:
+        logger.warning("Could not link run accounting from %s: %s", path, err)
         return
     if relative in content:
         return
@@ -323,7 +327,8 @@ def _reference_accounting_from_agent_context(path: Path, relative: str) -> None:
 def _reference_accounting_from_pack_metadata(path: Path, relative: str) -> None:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, json.JSONDecodeError) as err:
+        logger.warning("Could not link run accounting from %s: %s", path, err)
         return
     if not isinstance(data, dict):
         return

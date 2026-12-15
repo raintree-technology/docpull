@@ -24,11 +24,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 BENCHMARK_ID = "docpull-stale-citations-wayback"
 BENCHMARK_VERSION = "1.0.0"
@@ -60,7 +63,7 @@ CASES: tuple[str, ...] = (
 
 def _get(url: str, *, timeout: float = 60.0) -> bytes:
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - fixed https hosts
+    with urllib.request.urlopen(request, timeout=timeout) as response:
         return bytes(response.read())
 
 
@@ -244,7 +247,8 @@ def run_wayback_benchmark(
                 continue
             old_md = snapshot_markdown(url, pair[0], cache_dir)
             new_md = snapshot_markdown(url, pair[1], cache_dir)
-        except Exception:  # noqa: BLE001 - one bad page must not sink the run
+        except Exception as err:  # noqa: BLE001 - one bad page must not sink the run
+            logger.warning("Wayback comparison failed for %s: %s", url, err)
             pages["failed"] += 1
             continue
         if not old_md.strip() or not new_md.strip():

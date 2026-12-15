@@ -3114,15 +3114,13 @@ def _create_server() -> Any | None:
                     progress=float(done),
                     total=float(total) if total is not None else None,
                 )
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001 - progress is best-effort; a dropped client session must not fail the tool
                 logger.debug("progress notification failed", exc_info=True)
 
         return _cb
 
     @server.call_tool()
-    async def _call_tool(
-        name: str, arguments: dict[str, Any]
-    ) -> CallToolResult:
+    async def _call_tool(name: str, arguments: dict[str, Any]) -> CallToolResult:
         result = await _dispatch_tool(
             name,
             arguments,

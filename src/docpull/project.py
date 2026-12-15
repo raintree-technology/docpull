@@ -970,7 +970,7 @@ def _read_run_source_health(payload: dict[str, Any]) -> list[dict[str, Any]]:
     try:
         run_dir = project_paths(find_project_root(Path.cwd())).runs / run_id
     except ProjectError:
-        return []
+        return []  # not inside a project: there is no source health to show
     health = _read_json(run_dir / "source-health.json", default={})
     sources = health.get("sources") if isinstance(health, dict) else None
     return [item for item in sources or [] if isinstance(item, dict)]
@@ -1806,7 +1806,7 @@ def outdated_project(
                         output_dir=Path(scratch) / source.name,
                     )
                 )
-            except Exception as err:  # noqa: BLE001
+            except Exception as err:  # noqa: BLE001 - per-source isolation: one source's fetch failure is reported, others still run
                 entries.append({**entry, "status": "error", "error": str(err)})
                 continue
             live = {str(r.get("url") or ""): str(r.get("content_hash") or "") for r in result["records"]}
@@ -1915,7 +1915,7 @@ def _outdated_sitemap_source(
 
     try:
         check = asyncio.run(run())
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:  # noqa: BLE001 - per-source isolation: the check failure is reported as this source's status
         return {"status": "error", "error": str(err)}
     records_path = output_dir / "documents.ndjson"
     live_hashes: dict[str, str] = {}
@@ -2170,7 +2170,7 @@ def _sync_project_locked(
                     output_dir=source_output_dir,
                 )
             )
-        except Exception as err:  # noqa: BLE001
+        except Exception as err:  # noqa: BLE001 - per-source isolation: one failed source is recorded, the sync continues
             source_error = {
                 "source_name": source.name,
                 "url": source.url,
@@ -2470,7 +2470,8 @@ def project_status(*, root: Path | None = None) -> dict[str, Any]:
                     root=project_root,
                 )
                 changed_since_previous = _safe_int(diff_payload["summary"].get("changed_count"))
-            except ProjectError:
+            except ProjectError as err:
+                logger.warning("Could not diff run %s against %s: %s", latest, previous, err)
                 changed_since_previous = 0
     return {
         "schema_version": PROJECT_SCHEMA_VERSION,
@@ -3501,7 +3502,9 @@ def _reconcile_locked_run(project_root: Path, config: ProjectConfig) -> str | No
         conn = _connect_index(paths.index)
         try:
             indexed = conn.execute("SELECT 1 FROM runs WHERE run_id = ?", (run_id,)).fetchone() is not None
-        except sqlite3.Error:
+        except sqlite3.Error as err:
+            # An unreadable index counts as not indexed, so the run is reconciled below.
+            logger.debug("Could not read run index %s: %s", paths.index, err)
             indexed = False
         finally:
             conn.close()
@@ -4500,7 +4503,8 @@ def _read_run_records_for_lock(project_root: Path, run_id: str | None) -> list[d
     paths = project_paths(project_root)
     try:
         _selected_run_id, run_dir = _run_dir_for_id(paths, run_id)
-    except ProjectError:
+    except ProjectError as err:
+        logger.warning("Ignoring lock run id %r: %s", run_id, err)
         return []
     records_path = run_dir / "documents.jsonl"
     return _read_jsonl(records_path) if records_path.exists() else []
@@ -5948,7 +5952,7 @@ def _directory_size(path: Path) -> int:
             try:
                 total += item.stat().st_size
             except OSError:
-                continue
+                continue  # removed or unreadable mid-scan: the size is an estimate
     return total
 
 

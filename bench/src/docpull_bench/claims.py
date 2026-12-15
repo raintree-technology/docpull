@@ -746,7 +746,7 @@ def _signature_fingerprint(
             timeout=10,
         )
     except (OSError, subprocess.TimeoutExpired):
-        return None
+        return None  # gpg missing or hung: the signature stays unverified
     valid = {
         line.split()[2].upper()
         for line in result.stdout.decode(errors="replace").splitlines()

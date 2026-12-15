@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
@@ -23,6 +24,8 @@ from .eval_grade import EvalGradeError, freshdocs_bench, generate_eval_pack, pre
 from .local_workflows import LocalWorkflowError, audit_pack
 from .pack_tools import PackToolError, prepare_pack
 from .time_utils import utc_now_iso
+
+logger = logging.getLogger(__name__)
 
 CI_SCHEMA_VERSION = 1
 DEFAULT_MIN_PACK_SCORE = 80
@@ -905,7 +908,8 @@ def pr_comment_markdown(payload: dict[str, Any]) -> str:
                     for i in loaded.get("items", [])
                     if isinstance(i, dict) and i.get("status") not in {"valid", "reworded"}
                 ]
-            except (OSError, ValueError, AttributeError):
+            except (OSError, ValueError, AttributeError) as err:
+                logger.warning("Could not read %s for the PR comment: %s", impact_path, err)
                 items = []
         if items:
             lines += ["| Status | Source | Why |", "| --- | --- | --- |"]
@@ -990,7 +994,7 @@ def _claims_gates(target: dict[str, Any], thresholds: CIThresholds) -> list[dict
     try:
         config = load_project_config(root)
     except ProjectError:
-        return []
+        return []  # the project_lockfile gate already fails on an unreadable config
     if thresholds.max_disputed_claims is None and not config.needs:
         return []
     run_id = _locked_run_id(target)

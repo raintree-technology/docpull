@@ -11,11 +11,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from pathlib import Path
 from typing import Any, Literal
 
 from .pack_reader import LocalPack, PackReadError, load_pack
 from .time_utils import utc_now_iso
+
+logger = logging.getLogger(__name__)
 
 BasisConfidence = Literal["high", "medium", "low"]
 EvidenceState = Literal["supported", "partial", "insufficient"]
@@ -291,7 +294,8 @@ def build_pack_basis(
     try:
         search = pack.search_payload(claim or claim_path, limit=search_limit)
         results = search.get("results") if isinstance(search.get("results"), list) else []
-    except PackReadError:
+    except PackReadError as err:
+        logger.warning("Pack search failed for basis claim %s: %s", claim_path, err)
         results = []
     if not results:
         return [

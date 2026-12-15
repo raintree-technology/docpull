@@ -344,7 +344,7 @@ class AgentFilesDiscoverer:
             logger.warning("agent file refused for %s: %s", url, exc)
             self.file_status[url] = None
             return None
-        except Exception as exc:  # noqa: BLE001 - discovery stays best effort
+        except Exception as exc:  # noqa: BLE001 - HttpClient protocol raises unspecified errors; discovery stays best effort
             logger.debug("agent file fetch failed for %s: %s", url, exc)
             self.file_status[url] = None
             self.complete = False

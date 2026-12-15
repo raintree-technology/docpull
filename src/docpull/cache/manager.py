@@ -179,7 +179,7 @@ class CacheManager:
                         entry["run_fingerprint"] = run_fingerprint
                     manifest[url] = entry
                 return manifest
-            except Exception as e:
+            except (OSError, ValueError) as e:
                 self._backup_corrupt(self.manifest_file, e)
 
         return {}
@@ -240,7 +240,7 @@ class CacheManager:
                     "failed_urls": _string_list(data.get("failed_urls")),
                     "last_run": last_run if isinstance(last_run, str) else None,
                 }
-            except Exception as e:
+            except (OSError, ValueError) as e:
                 self._backup_corrupt(self.state_file, e)
 
         return {
@@ -555,7 +555,7 @@ class CacheManager:
             urls = _string_list(data.get("urls"))
             logger.info(f"Loaded {len(urls)} discovered URLs from previous run")
             return urls
-        except Exception as e:
+        except (OSError, ValueError) as e:
             self._backup_corrupt(self.discovered_urls_file, e)
             return None
 
@@ -600,6 +600,6 @@ class CacheManager:
             try:
                 self.discovered_urls_file.unlink()
                 logger.info("Cleared discovered URLs file")
-            except Exception as e:
-                logger.warning(f"Could not clear discovered URLs file: {e}")
+            except OSError as e:
+                logger.warning("Could not clear discovered URLs file %s: %s", self.discovered_urls_file, e)
         self.frontier.clear()
