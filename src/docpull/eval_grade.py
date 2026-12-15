@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 from collections import Counter
 from collections.abc import Callable
@@ -14,7 +13,7 @@ from urllib.parse import urlparse
 
 from ._jsonutil import dict_value as _dict_value
 from ._jsonutil import list_value as _list_value
-from ._jsonutil import read_json, read_ndjson, read_pack_records
+from ._jsonutil import read_json, read_ndjson, read_pack_records, write_ndjson
 from ._jsonutil import truncate as _truncate
 from ._jsonutil import write_json as _write_json
 from .time_utils import utc_now_iso
@@ -547,9 +546,9 @@ def generate_eval_pack(
     traps_path = eval_dir / "traps.jsonl"
     rubric_path = eval_dir / "rubric.md"
     grader_path = eval_dir / "grader.py"
-    _write_jsonl(tasks_path, tasks)
-    _write_jsonl(answers_path, answers)
-    _write_jsonl(traps_path, traps)
+    write_ndjson(tasks_path, tasks)
+    write_ndjson(answers_path, answers)
+    write_ndjson(traps_path, traps)
     rubric_path.write_text(_rubric_markdown(eval_types), encoding="utf-8")
     grader_path.write_text(_grader_py(), encoding="utf-8")
     return {
@@ -1330,31 +1329,6 @@ _read_json = partial(read_json, error=EvalGradeError, required=False)
 def _read_jsonl(path: Path | None) -> list[dict[str, Any]]:
     if path is None:
         return []
-    if not path.exists():
-        raise EvalGradeError(f"Missing required JSONL file: {path}")
-    records: list[dict[str, Any]] = []
-    for index, line in enumerate(path.read_text(encoding="utf-8").split("\n"), start=1):
-        if not line.strip():
-            continue
-        try:
-            value = json.loads(line)
-        except json.JSONDecodeError as err:
-            raise EvalGradeError(f"Invalid JSONL in {path} line {index}: {err}") from err
-        if not isinstance(value, dict):
-            raise EvalGradeError(f"Invalid JSONL in {path} line {index}: expected object")
-        records.append(value)
-    return records
-
-
-def _write_jsonl(path: Path, records: list[dict[str, Any]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        "\n".join(json.dumps(record, ensure_ascii=False) for record in records) + "\n",
-        encoding="utf-8",
-    )
-
-
-def _read_ndjson(path: Path) -> list[dict[str, Any]]:
     return read_ndjson(path, error=EvalGradeError)
 
 

@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, cast
 
+from ._jsonutil import write_json
 from .contracts import (
     ArtifactManifest,
     BudgetUsage,
@@ -94,7 +94,7 @@ async def _execute_acquisition_workflow(
                 if warning is not None:
                     warnings.append(warning)
             stats = fetcher.stats
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:  # noqa: BLE001 - workflow boundary: any failure is recorded as a workflow_error
         stats = FetchStats(pages_failed=1)
         failures.append(
             workflow_failure_from_mapping(
@@ -139,9 +139,8 @@ def write_acquisition_contracts(
     output_dir.mkdir(parents=True, exist_ok=True)
     finished_at = utc_now_iso()
     request_path = output_dir / "workflow.request.json"
-    request_path.write_text(
-        json.dumps(request.model_dump(mode="json", exclude_none=True), indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
+    write_json(
+        request_path, request.model_dump(mode="json", exclude_none=True), sort_keys=True, ensure_ascii=True
     )
     current_record_count = int(getattr(stats, "pages_fetched", 0))
     run_id = stable_id(
@@ -173,10 +172,7 @@ def write_acquisition_contracts(
         "warning_count": len(warnings),
     }
     run_manifest_path = output_dir / "current-run.manifest.json"
-    run_manifest_path.write_text(
-        json.dumps(current_run_manifest, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
+    write_json(run_manifest_path, current_run_manifest, sort_keys=True, ensure_ascii=True)
 
     artifact_map = {
         "workflow_request": "workflow.request.json",
@@ -193,10 +189,7 @@ def write_acquisition_contracts(
         aggregate_sha256=aggregate,
     )
     artifact_manifest_path = output_dir / "artifact.manifest.json"
-    artifact_manifest_path.write_text(
-        json.dumps(manifest.model_dump(mode="json"), indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
+    write_json(artifact_manifest_path, manifest.model_dump(mode="json"), sort_keys=True, ensure_ascii=True)
     progress_events = _progress_events(
         events, started_at=started_at, finished_at=finished_at, workflow=workflow
     )
@@ -249,7 +242,7 @@ def write_acquisition_contracts(
     )
     result_path = output_dir / "workflow.result.json"
     payload = result.model_dump(mode="json", exclude_none=True)
-    result_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    write_json(result_path, payload, sort_keys=True, ensure_ascii=True)
     return payload
 
 

@@ -66,7 +66,7 @@ def main() -> int:
             or len(serialized) > request["max_output_bytes"]
         ):
             raise DocumentParseError("Parsed output exceeded its limit.", code="output_limit")
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:  # noqa: BLE001 - worker isolation: any parser failure becomes an error payload
         payload = {
             "backend": "",
             "content": "",

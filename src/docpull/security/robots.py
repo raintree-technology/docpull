@@ -253,7 +253,7 @@ class RobotsChecker:
                 try:
                     parser = RobotFileParser()
                     parser.parse(response.text.splitlines())
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - hostile robots.txt must fail closed, never crash the crawl
                     self.logger.warning(f"Failed to parse robots.txt for {domain}: {e}")
                     return _RobotsCacheEntry(parser=None, status="error")
 
@@ -399,7 +399,7 @@ class RobotsChecker:
             if entry.rules is not None:
                 return entry.rules.allowed(self.user_agent, url)
             return parser.can_fetch(self.user_agent, url)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - an allow decision must fail closed (block) on any error
             self.logger.warning(f"Error checking robots.txt for {url}: {e}")
             return False
 
@@ -445,12 +445,8 @@ class RobotsChecker:
         if parser is None:
             return []
 
-        try:
-            sitemaps = parser.site_maps()
-            return list(sitemaps) if sitemaps else []
-        except Exception as err:
-            self.logger.debug("Could not read Sitemap entries for %s: %s", url, err)
-            return []
+        sitemaps = parser.site_maps()
+        return list(sitemaps) if sitemaps else []
 
     def get_licenses(self, url: str) -> list[str]:
         """License URLs a site declares in robots.txt (RSL ``License:`` lines)."""

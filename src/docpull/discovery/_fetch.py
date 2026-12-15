@@ -28,6 +28,6 @@ async def fetch_html_response(client: HttpClient, url: str) -> HttpResponse | No
 
         return response
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - HttpClient protocol raises unspecified errors; link discovery is best effort
         logger.debug(f"Failed to fetch {url}: {e}")
         return None

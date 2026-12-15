@@ -45,7 +45,7 @@ class McpTool:
 
 def project_version() -> str:
     in_project = False
-    for line in PYPROJECT.read_text(encoding="utf-8").splitlines():
+    for line in PYPROJECT.read_text(encoding="utf-8").split("\n"):
         stripped = line.strip()
         if stripped == "[project]":
             in_project = True

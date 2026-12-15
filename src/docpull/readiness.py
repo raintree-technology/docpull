@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from ._jsonutil import read_ndjson
+
 READINESS_SCHEMA_VERSION = 1
 SPEC_VERSION = "agentready-2.0"
 SPEC_URL = "https://agentready.org"
@@ -88,9 +90,11 @@ def source_readiness(root: Path | str | None = None, run_id: str | None = None) 
     health_payload = _read_json(run_dir / "source-health.json")
     health_items = health_payload.get("sources") if isinstance(health_payload, dict) else None
     health = [item for item in health_items or [] if isinstance(item, dict)]
-    records = _read_jsonl_lenient(run_dir / "documents.jsonl")
-    errors = _read_jsonl_lenient(run_dir / "errors.jsonl")
-    skips = _read_jsonl_lenient(run_dir / "skips.jsonl")
+    # Readiness reports on whatever survived: missing files and bad lines are skipped.
+    records, errors, skips = (
+        read_ndjson(path, lenient=True) if path.is_file() else []
+        for path in (run_dir / "documents.jsonl", run_dir / "errors.jsonl", run_dir / "skips.jsonl")
+    )
 
     openapi_hosts = {
         _site(source.url) for source in config.sources if source.type == "openapi" and _site(source.url)
@@ -370,24 +374,6 @@ def _read_json(path: Path) -> Any:
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
-
-
-def _read_jsonl_lenient(path: Path) -> list[dict[str, Any]]:
-    try:
-        lines = path.read_text(encoding="utf-8").split("\n")
-    except OSError:
-        return []
-    rows: list[dict[str, Any]] = []
-    for line in lines:
-        if not line.strip():
-            continue
-        try:
-            value = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(value, dict):
-            rows.append(value)
-    return rows
 
 
 def readiness_failed(payload: dict[str, Any], fail_on: str) -> bool:

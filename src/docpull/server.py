@@ -62,7 +62,7 @@ class PackASGIApp:
             payload, status = self._route(scope)
         except PackReadError as err:
             payload, status = {"error": str(err)}, 400
-        except Exception as err:  # noqa: BLE001
+        except Exception as err:  # noqa: BLE001 - request boundary: any failure becomes a JSON 500
             payload, status = {"error": f"Pack server failed: {err}"}, 500
         await _json_response(send, status, payload)
 

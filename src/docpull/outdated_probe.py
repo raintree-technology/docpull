@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
-import json
+import logging
 import re
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
@@ -31,6 +31,9 @@ from typing import Any, cast
 from urllib.parse import urldefrag
 
 from ._jsonutil import dict_value as _dict_value
+from ._jsonutil import read_json
+
+logger = logging.getLogger(__name__)
 
 _SHA_RE = re.compile(r"[0-9a-fA-F]{40}")
 GONE_STATUS_CODES = frozenset({404, 410})
@@ -79,7 +82,7 @@ def read_cache_validators(cache_dir: Path) -> dict[str, dict[str, str]]:
     """Read ETag / Last-Modified per URL from a project fetch cache manifest, read-only."""
     manifest = cache_dir / "manifest.json"
     try:
-        data = json.loads(manifest.read_text(encoding="utf-8"))
+        data = read_json(manifest, error=ValueError, required=False)
     except (OSError, ValueError):
         return {}
     if not isinstance(data, dict):
@@ -196,9 +199,13 @@ async def conditional_request(fetcher: Any, url: str, validators: dict[str, str]
         return "skipped"
     if not validator.is_valid(url) or not robots.is_allowed(url):
         return "blocked"
+    import aiohttp
+
     try:
         response = await client.get(url, headers=headers)
-    except Exception:  # noqa: BLE001
+    except (aiohttp.ClientError, OSError, ValueError, RuntimeError) as err:
+        # Inconclusive probe: "modified" sends the URL through the full fetch pipeline.
+        logger.debug("Conditional request for %s failed: %s", url, err)
         return "modified"
     status = int(getattr(response, "status_code", 0) or 0)
     if status == 304:
@@ -485,7 +492,7 @@ def probe_typed_source(source_type: str, spec: str, locked_records: list[dict[st
             live = _live_repo_state(spec)
         else:
             live = _live_openapi_state(spec)
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:  # noqa: BLE001 - registry, git and spec reads fail many ways; each becomes this source's error status
         return {
             "status": "error",
             "method": method,

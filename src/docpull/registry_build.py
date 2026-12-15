@@ -22,6 +22,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import logging
 import re
 import tempfile
 from collections.abc import Callable
@@ -32,6 +33,8 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, Field, ValidationError
 
+from ._fileutil import atomic_write_bytes
+from ._jsonutil import iter_ndjson, write_json
 from .project import ProjectError, add_source, init_project, sync_project
 from .registry import (
     PACK_NAME,
@@ -42,6 +45,8 @@ from .registry import (
     export_recipe,
     sign_index,
 )
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_PAGES = 300
 
@@ -105,7 +110,8 @@ def _latest_recipe(out: Path, entry: dict[str, Any] | None) -> Recipe | None:
     path = out / str(version.get("path"))
     try:
         return Recipe.model_validate_json(path.read_bytes())
-    except (OSError, ValidationError):
+    except (OSError, ValidationError) as err:
+        logger.warning("Previous recipe %s is unreadable; diffing against nothing: %s", path, err)
         return None
 
 
@@ -211,12 +217,10 @@ def build_registry(
             continue
         relative = f"packs/{pack.name}/{pack_version}.json"
         data = recipe.canonical()
-        target = out / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
+        atomic_write_bytes(out / relative, data)
         previous_claims = _read_claims_sidecar(out, index["packs"].get(pack.name))
         claims_relative = f"packs/{pack.name}/{pack_version}.claims.json"
-        (out / claims_relative).write_text(json.dumps(claims, indent=2, sort_keys=True) + "\n", "utf-8")
+        write_json(out / claims_relative, claims, sort_keys=True, ensure_ascii=True)
         _record_change(
             out,
             pack.name,
@@ -236,7 +240,7 @@ def build_registry(
         index["packs"][pack.name] = entry
         report.append({"name": pack.name, "status": "published", "version": pack_version, "pages": pages})
     index_path = out / "index.json"
-    index_path.write_text(json.dumps(index, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    write_json(index_path, index, sort_keys=True, ensure_ascii=True)
     write_changes_page(out, today)
     payload: dict[str, Any] = {"schema_version": SCHEMA_VERSION, "index": str(index_path), "packs": report}
     if key is not None:
@@ -264,7 +268,9 @@ def verify_publisher(domain: str, pack_name: str) -> bool:
     try:
         raw = asyncio.run(_fetch_bytes(f"https://{domain}{PUBLISHER_PROOF_PATH}", 65_536))
         data = json.loads(raw)
-    except (DiscoveryIndexError, json.JSONDecodeError, UnicodeDecodeError):
+    except (DiscoveryIndexError, json.JSONDecodeError, UnicodeDecodeError) as err:
+        # Most domains publish no proof file; that just means the pack is not vouched for.
+        logger.debug("No publisher proof for %s: %s", domain, err)
         return False
     packs = data.get("packs") if isinstance(data, dict) else None
     return isinstance(packs, list) and pack_name in packs
@@ -285,10 +291,8 @@ def claim_fingerprint(project_root: Path) -> dict[str, str]:
     if not runs:
         return {}
     fingerprint: dict[str, str] = {}
-    for line in runs[-1].read_text(encoding="utf-8").split("\n"):
-        if line.strip():
-            claim = json.loads(line)
-            fingerprint[str(claim["claim_id"])] = str(claim["value_key"])
+    for claim in iter_ndjson(runs[-1], error=RegistryError):
+        fingerprint[str(claim["claim_id"])] = str(claim["value_key"])
     return fingerprint
 
 
@@ -346,8 +350,7 @@ def _record_change(
     history["entries"] = [entry, *[e for e in history.get("entries", []) if e.get("version") != version]][
         :CHANGE_HISTORY
     ]
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(history, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    write_json(path, history, sort_keys=True, ensure_ascii=True)
 
 
 def write_changes_page(out: Path, today: date, days: int = 7) -> Path:

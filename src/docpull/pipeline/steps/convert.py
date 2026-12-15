@@ -403,7 +403,7 @@ class ConvertStep:
             logger.debug("Converted %s to %d bytes of Markdown", ctx.url, len(markdown))
             return ctx
 
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001 - step boundary: converters raise arbitrary errors on hostile HTML; page is marked failed
             logger.error("Conversion failed for %s: %s", ctx.url, e)
             ctx.mark_failed(f"Conversion failed: {e}")
             if emit:
@@ -495,8 +495,8 @@ class ConvertStep:
                     )
                 else:
                     result = extractor.try_extract(ctx.html, ctx.url)
-            except Exception as err:  # noqa: BLE001
-                logger.debug("Special-case extractor %s raised: %s", extractor.name, err)
+            except Exception as err:  # noqa: BLE001 - special-case extractors are optional; generic conversion still runs
+                logger.debug("Special-case extractor %s raised for %s: %s", extractor.name, ctx.url, err)
                 continue
             if result is None:
                 continue

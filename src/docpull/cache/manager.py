@@ -6,13 +6,13 @@ import hashlib
 import json
 import logging
 import os
-import tempfile
 import time
 from datetime import timedelta
 from pathlib import Path
 from typing import Any, TypedDict
 
 from .._fileutil import file_lock
+from .._jsonutil import write_json
 from ..time_utils import parse_persisted_datetime, utc_now, utc_now_iso
 from .frontier import FrontierStore
 
@@ -167,7 +167,7 @@ class CacheManager:
                     ):
                         value = raw_entry.get(key)
                         if isinstance(value, str):
-                            entry[key] = value  # type: ignore[literal-required]
+                            entry[key] = value
                     size = raw_entry.get("size")
                     if isinstance(size, int):
                         entry["size"] = size
@@ -179,31 +179,10 @@ class CacheManager:
                         entry["run_fingerprint"] = run_fingerprint
                     manifest[url] = entry
                 return manifest
-            except Exception as e:
+            except (OSError, ValueError) as e:
                 self._backup_corrupt(self.manifest_file, e)
 
         return {}
-
-    def _write_json(self, path: Path, data: object) -> None:
-        """Atomically write JSON data to a cache file."""
-        temp_path: Path | None = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                "w",
-                encoding="utf-8",
-                dir=self.cache_dir,
-                prefix=f".{path.name}.",
-                suffix=".tmp",
-                delete=False,
-            ) as f:
-                temp_path = Path(f.name)
-                json.dump(data, f, indent=2, ensure_ascii=False)
-                f.write("\n")
-            temp_path.replace(path)
-        except Exception:
-            if temp_path is not None:
-                temp_path.unlink(missing_ok=True)
-            raise
 
     def _save_manifest(self) -> None:
         """Merge this process's manifest deltas into the on-disk manifest.
@@ -219,7 +198,7 @@ class CacheManager:
             entry = self.manifest.get(url)
             if entry is not None:
                 merged[url] = entry
-        self._write_json(self.manifest_file, merged)
+        write_json(self.manifest_file, merged)
         self.manifest = merged
         self._touched.clear()
         self._removed.clear()
@@ -240,7 +219,7 @@ class CacheManager:
                     "failed_urls": _string_list(data.get("failed_urls")),
                     "last_run": last_run if isinstance(last_run, str) else None,
                 }
-            except Exception as e:
+            except (OSError, ValueError) as e:
                 self._backup_corrupt(self.state_file, e)
 
         return {
@@ -263,7 +242,7 @@ class CacheManager:
                 merged.failed_urls.add(url)
         if self._last_run_set:
             merged.last_run = self._state.last_run
-        self._write_json(self.state_file, merged.to_cache_state())
+        write_json(self.state_file, merged.to_cache_state())
         self._state = merged
         self._state_ops.clear()
         self._last_run_set = False
@@ -519,7 +498,7 @@ class CacheManager:
         self.frontier.save()
         # Write errors propagate: a silently missing resume snapshot would
         # make --resume restart from scratch without telling anyone.
-        self._write_json(self.discovered_urls_file, data)
+        write_json(self.discovered_urls_file, data)
         logger.info(f"Saved {len(urls)} discovered URLs for resume capability")
 
     def load_discovered_urls(
@@ -555,7 +534,7 @@ class CacheManager:
             urls = _string_list(data.get("urls"))
             logger.info(f"Loaded {len(urls)} discovered URLs from previous run")
             return urls
-        except Exception as e:
+        except (OSError, ValueError) as e:
             self._backup_corrupt(self.discovered_urls_file, e)
             return None
 
@@ -600,6 +579,6 @@ class CacheManager:
             try:
                 self.discovered_urls_file.unlink()
                 logger.info("Cleared discovered URLs file")
-            except Exception as e:
-                logger.warning(f"Could not clear discovered URLs file: {e}")
+            except OSError as e:
+                logger.warning("Could not clear discovered URLs file %s: %s", self.discovered_urls_file, e)
         self.frontier.clear()

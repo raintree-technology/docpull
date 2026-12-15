@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 from collections.abc import Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -16,7 +17,7 @@ from typing import Any, Literal
 from urllib.parse import urlparse
 
 from .._jsonutil import decode_body as _decode_response
-from .._jsonutil import slugify
+from .._jsonutil import slugify, write_ndjson
 from ..accounting import RunAccounting, default_route_steps, write_run_accounting
 from ..conversion.chunking import TokenCounter, chunk_markdown
 from ..http.client import AsyncHttpClient
@@ -29,6 +30,8 @@ from ..security.robots import RobotsChecker
 from ..security.url_validator import UrlValidator
 from ..time_utils import parse_persisted_datetime, utc_now, utc_now_iso
 from .common import ContextPackRun, _write_workflow_contract_files, artifact_ref, write_json
+
+logger = logging.getLogger(__name__)
 
 PrepareLevel = Literal["raw", "agent", "eval"]
 OfficialSourceContract = Literal["arxiv_api", "crossref_api", "ncbi_eutils", "mediawiki_rest"]
@@ -213,7 +216,9 @@ class TypedHttpCache:
                 content_type=str(payload["content_type"]),
                 status_code=int(payload["status_code"]),
             )
-        except Exception:
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as err:
+            # A corrupt or old-format cache entry is a cache miss; the caller refetches.
+            logger.debug("Ignoring unreadable typed HTTP cache entry %s: %s", path, err)
             return None
 
     def set(
@@ -235,10 +240,7 @@ class TypedHttpCache:
             "source_contract": source_contract,
             "text": response.text,
         }
-        path.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-            encoding="utf-8",
-        )
+        write_json(path, payload, sort_keys=True)
 
     def _path(
         self,
@@ -314,77 +316,73 @@ def write_typed_pack(
     records: list[DocumentRecord] = []
     public_items: list[dict[str, Any]] = []
 
-    with documents_path.open("w", encoding="utf-8") as ndjson:
-        for source_index, item in enumerate(items, start=1):
-            markdown = item.markdown.strip() + "\n"
-            source_path = sources_dir / f"{source_index:03d}-{_slugify(item.title)}.md"
-            source_path.write_text(markdown, encoding="utf-8")
-            source_hash = hashlib.sha256(markdown.encode("utf-8")).hexdigest()
-            chunks = chunk_markdown(markdown, max_tokens=chunk_tokens, counter=counter)
-            if not chunks:
-                chunks = chunk_markdown(
-                    f"# {item.title}\n\n{markdown}",
-                    max_tokens=chunk_tokens,
-                    counter=counter,
-                )
-            public_item = {
-                "schema_version": 3,
-                "item_id": f"{output_format}_item_{source_index:04d}",
-                "item_citation_id": f"I{source_index}",
-                "title": item.title,
-                "url": item.url,
-                "kind": item.item_kind,
-                "source_path": artifact_ref(output_dir, source_path),
-                **_drop_none(item.public),
+    for source_index, item in enumerate(items, start=1):
+        markdown = item.markdown.strip() + "\n"
+        source_path = sources_dir / f"{source_index:03d}-{_slugify(item.title)}.md"
+        source_path.write_text(markdown, encoding="utf-8")
+        source_hash = hashlib.sha256(markdown.encode("utf-8")).hexdigest()
+        chunks = chunk_markdown(markdown, max_tokens=chunk_tokens, counter=counter)
+        if not chunks:
+            chunks = chunk_markdown(
+                f"# {item.title}\n\n{markdown}",
+                max_tokens=chunk_tokens,
+                counter=counter,
+            )
+        public_item = {
+            "schema_version": 3,
+            "item_id": f"{output_format}_item_{source_index:04d}",
+            "item_citation_id": f"I{source_index}",
+            "title": item.title,
+            "url": item.url,
+            "kind": item.item_kind,
+            "source_path": artifact_ref(output_dir, source_path),
+            **_drop_none(item.public),
+        }
+        public_items.append(public_item)
+        for record_index, chunk in enumerate(chunks, start=1):
+            route = {
+                "name": f"local-{output_format}-parse",
+                "output_format": output_format,
+                "workflow": workflow,
+                "item_kind": item.item_kind,
+                **item.route,
             }
-            public_items.append(public_item)
-            for record_index, chunk in enumerate(chunks, start=1):
-                route = {
-                    "name": f"local-{output_format}-parse",
-                    "output_format": output_format,
-                    "workflow": workflow,
-                    "item_kind": item.item_kind,
-                    **item.route,
-                }
-                metadata = {
-                    "item_id": public_item["item_id"],
-                    "item_citation_id": public_item["item_citation_id"],
-                    "item_kind": item.item_kind,
-                    "source_document_hash": source_hash,
-                    "source_path": artifact_ref(output_dir, source_path),
-                    **item.metadata,
-                }
-                extraction = {
-                    "workflow": workflow,
-                    "parsed_at": utc_now_iso(),
-                    **item.extraction,
-                }
-                record = DocumentRecord.from_page(
-                    url=item.url,
-                    title=item.title,
-                    content=chunk.text,
-                    metadata=_drop_none(metadata),
-                    extraction=_drop_none(extraction),
-                    source_type=item.source_type,
-                    content_type="text/markdown",
-                    mime_type="text/markdown",
-                    route=_drop_none(route),
-                    rights=_rights_state(item.rights),
-                    source_citation_id=f"S{source_index}",
-                    record_citation_id=f"S{source_index}.{record_index}",
-                    chunk_index=chunk.index if len(chunks) > 1 else None,
-                    chunk_heading=chunk.heading if len(chunks) > 1 else None,
-                    token_count=chunk.token_count,
-                )
-                records.append(record)
-                manifest.add_record(record, source_path)
-                ndjson.write(
-                    json.dumps(record.model_dump(mode="json", exclude_none=True), ensure_ascii=False)
-                )
-                ndjson.write("\n")
+            metadata = {
+                "item_id": public_item["item_id"],
+                "item_citation_id": public_item["item_citation_id"],
+                "item_kind": item.item_kind,
+                "source_document_hash": source_hash,
+                "source_path": artifact_ref(output_dir, source_path),
+                **item.metadata,
+            }
+            extraction = {
+                "workflow": workflow,
+                "parsed_at": utc_now_iso(),
+                **item.extraction,
+            }
+            record = DocumentRecord.from_page(
+                url=item.url,
+                title=item.title,
+                content=chunk.text,
+                metadata=_drop_none(metadata),
+                extraction=_drop_none(extraction),
+                source_type=item.source_type,
+                content_type="text/markdown",
+                mime_type="text/markdown",
+                route=_drop_none(route),
+                rights=_rights_state(item.rights),
+                source_citation_id=f"S{source_index}",
+                record_citation_id=f"S{source_index}.{record_index}",
+                chunk_index=chunk.index if len(chunks) > 1 else None,
+                chunk_heading=chunk.heading if len(chunks) > 1 else None,
+                token_count=chunk.token_count,
+            )
+            records.append(record)
+            manifest.add_record(record, source_path)
+    write_ndjson(documents_path, (record.model_dump(mode="json", exclude_none=True) for record in records))
 
     manifest_path = manifest.finalize()
-    _write_ndjson(items_path, public_items)
+    write_ndjson(items_path, (_drop_none(item) for item in public_items), sort_keys=True)
     index_payload = {
         "schema_version": 3,
         "generated_at": utc_now_iso(),
@@ -485,13 +483,6 @@ def simple_summary_markdown(*, title: str, source: str, items: list[TypedPackIte
     for index, item in enumerate(items, start=1):
         lines.append(f"- [I{index}] [{item.title}]({item.url})")
     return "\n".join(lines)
-
-
-def _write_ndjson(path: Path, rows: list[dict[str, Any]]) -> None:
-    path.write_text(
-        "".join(json.dumps(_drop_none(row), ensure_ascii=False, sort_keys=True) + "\n" for row in rows),
-        encoding="utf-8",
-    )
 
 
 def _drop_none(value: dict[str, Any]) -> dict[str, Any]:

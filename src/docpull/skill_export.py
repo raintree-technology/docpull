@@ -51,7 +51,7 @@ def expand_skill_agents(values: Sequence[str] | None) -> list[SkillAgent]:
             if part not in SKILL_AGENTS:
                 valid = ", ".join((*SKILL_AGENTS, "all"))
                 raise ValueError(f"Invalid skill agent '{part}'. Valid: {valid}")
-            agent = part  # type: ignore[assignment]
+            agent = part
             if agent not in expanded:
                 expanded.append(agent)
     return expanded or ["claude"]

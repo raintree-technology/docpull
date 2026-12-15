@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import logging
 import math
 import os
 import re
@@ -39,8 +40,10 @@ from typing import Any, Literal
 from rich.console import Console
 from rich.markup import escape
 
-from ._jsonutil import write_json
+from ._jsonutil import iter_ndjson_text, read_ndjson, write_json
 from .time_utils import utc_now_iso
+
+logger = logging.getLogger(__name__)
 
 ImpactStatus = Literal["valid", "stale", "contradicted", "reworded", "broken"]
 FailOn = Literal["stale", "contradicted", "broken", "none"]
@@ -183,7 +186,8 @@ def _mark_aged(items: list[dict[str, Any]], by_url: dict[str, dict[str, Any]], p
 
     try:
         config = load_project_config(project_root)
-    except ProjectError:
+    except ProjectError as err:
+        logger.warning("Cannot check staleness without the project config: %s", err)
         return 0
     policies = {source.name: config.source_stale_after(source)[0] for source in config.sources}
     content_policies = {source.name: config.source_max_content_age(source) for source in config.sources}
@@ -786,14 +790,13 @@ def _load_inputs(paths: list[Path], items: list[Any]) -> tuple[list[dict[str, An
             text = path.read_text(encoding="utf-8")
         except OSError as err:
             raise ImpactError(f"Cannot read {path}: {err}") from err
-        try:
-            values = (
-                [json.loads(line) for line in text.split("\n") if line.strip()]
-                if path.suffix in {".jsonl", ".ndjson"}
-                else [json.loads(text)]
-            )
-        except json.JSONDecodeError as err:
-            raise ImpactError(f"Invalid JSON in {path}: {err}") from err
+        if path.suffix in {".jsonl", ".ndjson"}:
+            values = list(iter_ndjson_text(text, source=str(path), error=ImpactError, objects_only=False))
+        else:
+            try:
+                values = [json.loads(text)]
+            except json.JSONDecodeError as err:
+                raise ImpactError(f"Invalid JSON in {path}: {err}") from err
         for value in values:
             _collect(value, citations, basis)
     seen: set[str] = set()
@@ -833,7 +836,7 @@ def _target_corpus(
     if pack_dir is not None:
         if run_id is not None:
             raise ImpactError("--pack and --run are mutually exclusive")
-        records = _read_records(pack_dir / "documents.ndjson")
+        records = read_ndjson(pack_dir / "documents.ndjson", error=ImpactError)
         return {"pack_dir": str(pack_dir)}, records, {}
     from .project import (
         ProjectError,
@@ -862,12 +865,6 @@ def _target_corpus(
                 str(r.get("url") or ""): r for r in _read_run_records_for_lock(project_root, other)
             }
     return {"project_root": str(project_root), "run_id": target_run}, records, history
-
-
-def _read_records(path: Path) -> list[dict[str, Any]]:
-    if not path.is_file():
-        raise ImpactError(f"Missing {path}")
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").split("\n") if line.strip()]
 
 
 def run_impact_cli(argv: list[str] | None = None) -> int:

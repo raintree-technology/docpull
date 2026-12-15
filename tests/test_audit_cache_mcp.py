@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+import docpull.cache.manager as cache_manager_module
 import docpull.mcp.tools as mcp_tools
 from docpull._fileutil import atomic_write_text, file_lock
 from docpull.cache.manager import CacheManager
@@ -232,7 +233,7 @@ def test_flush_failure_propagates(tmp_path, monkeypatch):
     def broken(path, data):
         raise OSError("disk full")
 
-    monkeypatch.setattr(cm, "_write_json", broken)
+    monkeypatch.setattr(cache_manager_module, "write_json", broken)
     with pytest.raises(OSError):
         cm.flush()
     assert cm._manifest_dirty
@@ -244,7 +245,7 @@ def test_save_discovered_urls_failure_propagates(tmp_path, monkeypatch):
     def broken(path, data):
         raise OSError("disk full")
 
-    monkeypatch.setattr(cm, "_write_json", broken)
+    monkeypatch.setattr(cache_manager_module, "write_json", broken)
     with pytest.raises(OSError):
         cm.save_discovered_urls(["https://a/"], "https://a/")
 

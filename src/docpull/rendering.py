@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Literal, Protocol
 from urllib.parse import urlparse
 
+from ._jsonutil import iter_ndjson, write_ndjson
 from .models.config import RenderConfig
 from .security.url_validator import UrlValidator
 from .time_utils import utc_now_iso
@@ -1064,27 +1065,14 @@ _SIDECAR_LOCK = threading.Lock()
 def _upsert_rendered_page_record(sidecar_path: Path, record: dict[str, Any]) -> None:
     """Rewrite the sidecar atomically with one record per URL (latest wins)."""
     with _SIDECAR_LOCK:
-        records: dict[str, str] = {}
+        records: dict[str, dict[str, Any]] = {}
         if sidecar_path.exists():
-            for line in sidecar_path.read_text(encoding="utf-8").split("\n"):
-                if not line.strip():
-                    continue
-                try:
-                    url = json.loads(line).get("url")
-                except (json.JSONDecodeError, AttributeError):
-                    continue
+            for existing in iter_ndjson(sidecar_path, lenient=True):
+                url = existing.get("url")
                 if isinstance(url, str):
-                    records[url] = line
-        records[str(record["url"])] = json.dumps(record, ensure_ascii=False, sort_keys=True)
-        fd, tmp_name = tempfile.mkstemp(dir=sidecar_path.parent, prefix=".rendered_pages.", suffix=".tmp")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write("".join(line + "\n" for line in records.values()))
-            os.replace(tmp_name, sidecar_path)
-        except BaseException:
-            with contextlib.suppress(OSError):
-                os.unlink(tmp_name)
-            raise
+                    records[url] = existing
+        records[str(record["url"])] = record
+        write_ndjson(sidecar_path, records.values(), sort_keys=True)
 
 
 def effective_allowed_domains(url: str, config: RenderConfig) -> list[str]:

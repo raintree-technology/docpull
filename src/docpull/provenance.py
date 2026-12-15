@@ -18,7 +18,9 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ._fileutil import atomic_write_bytes
 from ._fileutil import file_sha256 as _sha256_file
+from ._jsonutil import write_json
 from .time_utils import utc_now_iso
 
 if TYPE_CHECKING:
@@ -102,7 +104,7 @@ def seal_pack(pack_dir: Path) -> dict[str, Any]:
     root = pack_dir.resolve()
     digests = compute_pack_digests(root)
     digests_bytes = (json.dumps(digests, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
-    (root / DIGESTS_FILENAME).write_bytes(digests_bytes)
+    atomic_write_bytes(root / DIGESTS_FILENAME, digests_bytes)
 
     payload: dict[str, Any] = {
         "schema_version": SEAL_SCHEMA_VERSION,
@@ -139,7 +141,7 @@ def seal_pack(pack_dir: Path) -> dict[str, Any]:
         "payload": base64.b64encode(digests_bytes).decode("ascii"),
         "signatures": [{"keyid": keyid, "sig": base64.b64encode(signature).decode("ascii")}],
     }
-    envelope_path.write_text(json.dumps(envelope, indent=2) + "\n", encoding="utf-8")
+    write_json(envelope_path, envelope, ensure_ascii=True)
     payload["signed"] = True
     payload["keyid"] = keyid
     payload["artifacts"]["envelope"] = ENVELOPE_FILENAME

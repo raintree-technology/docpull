@@ -1294,7 +1294,7 @@ def _validate_public_https(value: str) -> None:
     try:
         address = ipaddress.ip_address(host)
     except ValueError:
-        return
+        return  # a DNS name, not an IP literal
     if not address.is_global:
         raise AdapterError("hosted benchmark targets must not use private or non-global addresses")
 

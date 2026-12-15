@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
@@ -23,6 +24,8 @@ from .eval_grade import EvalGradeError, freshdocs_bench, generate_eval_pack, pre
 from .local_workflows import LocalWorkflowError, audit_pack
 from .pack_tools import PackToolError, prepare_pack
 from .time_utils import utc_now_iso
+
+logger = logging.getLogger(__name__)
 
 CI_SCHEMA_VERSION = 1
 DEFAULT_MIN_PACK_SCORE = 80
@@ -206,7 +209,7 @@ def run_context_ci(
 
         try:
             sync_payload = sync_project(root=Path(target["project_root"]))
-        except Exception as err:  # noqa: BLE001
+        except Exception as err:
             raise ContextCIError(f"Project sync failed: {err}") from err
         target = _resolve_target(Path(target["project_root"]))
 
@@ -322,7 +325,7 @@ def _resolve_target(path: Path | None) -> dict[str, Any]:
         from .project import find_project_root
 
         return _project_target(find_project_root(start))
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:
         raise ContextCIError(f"Could not resolve {start} as a DocPull project or context pack") from err
 
 
@@ -486,7 +489,7 @@ def _project_without_run_report(target: dict[str, Any], thresholds: CIThresholds
 
 
 def _sidecar_gates(pack_dir: Path) -> list[dict[str, Any]]:
-    current_count = len(_read_ndjson(pack_dir / "documents.ndjson"))
+    current_count = len(read_ndjson(pack_dir / "documents.ndjson", error=ContextCIError))
     documents_sha256 = file_sha256(pack_dir / "documents.ndjson")
     manifest_count = _read_manifest_count(pack_dir)
     gates: list[dict[str, Any]] = []
@@ -713,7 +716,7 @@ def _max_age_gate(pack_dir: Path, thresholds: CIThresholds) -> dict[str, Any]:
     if thresholds.max_age_days is None:
         return _gate("max_age_days", "skip", "No max_age_days threshold configured.")
     fetched: list[datetime] = []
-    for record in _read_ndjson(pack_dir / "documents.ndjson"):
+    for record in read_ndjson(pack_dir / "documents.ndjson", error=ContextCIError):
         parsed = _parse_datetime(record.get("fetched_at"))
         if parsed:
             fetched.append(parsed)
@@ -831,10 +834,9 @@ def _build_report(
 
 
 def _write_ci_outputs(output_dir: Path, payload: dict[str, Any]) -> None:
-    output_dir.mkdir(parents=True, exist_ok=True)
     report_path = output_dir / "context-ci.report.json"
     markdown_path = output_dir / "CONTEXT_CI.md"
-    report_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    write_json(report_path, payload)
     markdown_path.write_text(_ci_markdown(payload), encoding="utf-8")
 
 
@@ -905,7 +907,8 @@ def pr_comment_markdown(payload: dict[str, Any]) -> str:
                     for i in loaded.get("items", [])
                     if isinstance(i, dict) and i.get("status") not in {"valid", "reworded"}
                 ]
-            except (OSError, ValueError, AttributeError):
+            except (OSError, ValueError, AttributeError) as err:
+                logger.warning("Could not read %s for the PR comment: %s", impact_path, err)
                 items = []
         if items:
             lines += ["| Status | Source | Why |", "| --- | --- | --- |"]
@@ -990,7 +993,7 @@ def _claims_gates(target: dict[str, Any], thresholds: CIThresholds) -> list[dict
     try:
         config = load_project_config(root)
     except ProjectError:
-        return []
+        return []  # the project_lockfile gate already fails on an unreadable config
     if thresholds.max_disputed_claims is None and not config.needs:
         return []
     run_id = _locked_run_id(target)
@@ -1094,10 +1097,6 @@ def _coalesce(*values: Any) -> Any:
     return None
 
 
-def _read_ndjson(path: Path) -> list[dict[str, Any]]:
-    return read_ndjson(path, error=ContextCIError)
-
-
 def _org_policy_gates(target: dict[str, Any], thresholds: CIThresholds) -> list[dict[str, Any]]:
     """``org_policy``: the locked run against a shared policy file. Skipped unless configured.
 
@@ -1126,9 +1125,7 @@ def _org_policy_gates(target: dict[str, Any], thresholds: CIThresholds) -> list[
     documents = root / ".docpull" / "runs" / str(run_id) / "documents.jsonl" if run_id else None
     records = []
     if documents is not None and documents.exists():
-        records = [
-            json.loads(line) for line in documents.read_text(encoding="utf-8").split("\n") if line.strip()
-        ]
+        records = read_ndjson(documents, error=ContextCIError)
     if not records:
         return [
             _gate("org_policy", "fail", f"Run {run_id} has no pages to check against {policy_path.name}.")

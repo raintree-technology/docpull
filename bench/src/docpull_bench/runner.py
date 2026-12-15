@@ -16,6 +16,8 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from docpull._fileutil import atomic_write_text
+from docpull._jsonutil import write_ndjson
 from pydantic_evals import Case, Dataset
 
 from .adapters import SystemAdapter
@@ -199,12 +201,13 @@ def run_suite(
         scores=scores,
         summary=canonical_run_summary(report_observations, scores, repeat),
     )
-    (run_dir / "report.json").write_text(report.model_dump_json(indent=2) + "\n", encoding="utf-8")
-    _write_ndjson(
+    atomic_write_text(run_dir / "report.json", report.model_dump_json(indent=2) + "\n")
+    write_ndjson(
         run_dir / "observations.ndjson",
-        [item.model_dump(mode="json") for item in report_observations],
+        (item.model_dump(mode="json") for item in report_observations),
+        sort_keys=True,
     )
-    _write_ndjson(run_dir / "scores.ndjson", [item.model_dump(mode="json") for item in scores])
+    write_ndjson(run_dir / "scores.ndjson", (item.model_dump(mode="json") for item in scores), sort_keys=True)
     return report, run_dir
 
 
@@ -550,13 +553,6 @@ def _json_hash(value: Any) -> str:
 
 def _optional_file_hash(path: Path) -> str | None:
     return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
-
-
-def _write_ndjson(path: Path, payloads: list[dict[str, object]]) -> None:
-    path.write_text(
-        "".join(json.dumps(payload, ensure_ascii=False, sort_keys=True) + "\n" for payload in payloads),
-        encoding="utf-8",
-    )
 
 
 def _report_command(command: list[str]) -> list[str]:

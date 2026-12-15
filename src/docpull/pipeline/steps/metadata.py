@@ -292,7 +292,7 @@ class MetadataStep:
             logger.debug(f"Extracted metadata for {ctx.url}: title='{ctx.title}'")
             return ctx
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - metadata (bs4, extruct, JSON-LD) on hostile pages is non-fatal
             logger.warning(f"Failed to extract metadata from {ctx.url}: {e}")
             # Non-fatal, continue pipeline
             return ctx

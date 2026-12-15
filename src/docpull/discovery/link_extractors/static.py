@@ -75,7 +75,7 @@ class StaticLinkExtractor:
 
         try:
             soup = BeautifulSoup(html, "html.parser")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - bs4 raises arbitrary errors on hostile markup
             logger.debug(f"Failed to parse HTML: {e}")
             return links
 
@@ -102,7 +102,7 @@ class StaticLinkExtractor:
         """Resolve and clean a URL."""
         try:
             absolute_url = urljoin(base_url, href)
-        except Exception as err:
+        except ValueError as err:
             logger.debug("Could not resolve href %r against %s: %s", href, base_url, err)
             return None
 

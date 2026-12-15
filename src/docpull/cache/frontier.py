@@ -9,6 +9,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
+from .._jsonutil import iter_ndjson, write_json
 from ..models.schema import FRONTIER_SCHEMA_VERSION
 from ..time_utils import utc_now_iso
 
@@ -126,34 +127,30 @@ class FrontierStore:
         if not self.journal_path.exists():
             return
         try:
-            with self.journal_path.open(encoding="utf-8") as journal:
-                for line_number, line in enumerate(journal, start=1):
-                    if not line.strip():
-                        continue
-                    try:
-                        update = json.loads(line)
-                    except json.JSONDecodeError:
-                        if not line.endswith("\n"):
-                            self._journal_needs_separator = True
-                        logger.warning(
-                            "Ignoring incomplete frontier journal record %s:%d",
-                            self.journal_path,
-                            line_number,
-                        )
-                        continue
-                    if not isinstance(update, dict):
-                        continue
-                    if update.get("schema_version") != FRONTIER_SCHEMA_VERSION:
-                        continue
-                    raw_entry = update.get("entry")
-                    if not isinstance(raw_entry, dict):
-                        continue
-                    entry = FrontierEntry.from_json(raw_entry)
-                    if entry is not None:
-                        self.entries[entry.url] = entry
-                        self.updated_at = entry.updated_at
+            if not self._journal_ends_with_newline():
+                # A crash mid-append leaves a torn last record; the next append
+                # must start on a fresh line so it is not glued onto it.
+                self._journal_needs_separator = True
+                logger.warning("Ignoring incomplete frontier journal tail in %s", self.journal_path)
+            for update in iter_ndjson(self.journal_path, lenient=True, skip_log_level=logging.WARNING):
+                if update.get("schema_version") != FRONTIER_SCHEMA_VERSION:
+                    continue
+                raw_entry = update.get("entry")
+                if not isinstance(raw_entry, dict):
+                    continue
+                entry = FrontierEntry.from_json(raw_entry)
+                if entry is not None:
+                    self.entries[entry.url] = entry
+                    self.updated_at = entry.updated_at
         except OSError as err:
             logger.warning("Could not load frontier journal %s: %s", self.journal_path, err)
+
+    def _journal_ends_with_newline(self) -> bool:
+        with self.journal_path.open("rb") as journal:
+            if journal.seek(0, 2) == 0:
+                return True
+            journal.seek(-1, 2)
+            return journal.read(1) == b"\n"
 
     def _append_entry(self, entry: FrontierEntry) -> None:
         """Durably append one URL transition without rewriting the frontier."""
@@ -183,15 +180,9 @@ class FrontierStore:
             "updated_at": self.updated_at,
             "entries": [entry.to_json() for entry in self.entries.values()],
         }
-        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
-        try:
-            tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-            tmp.replace(self.path)
-            self.journal_path.unlink(missing_ok=True)
-            self._journal_needs_separator = False
-        except Exception:
-            tmp.unlink(missing_ok=True)
-            raise
+        write_json(self.path, data)
+        self.journal_path.unlink(missing_ok=True)
+        self._journal_needs_separator = False
 
     def flush(self) -> None:
         """Compact pending journal transitions into the stable snapshot."""

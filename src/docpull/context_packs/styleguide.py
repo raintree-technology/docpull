@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
+import aiohttp
+
 from ..policy import PolicyConfig, policy_domain_matches
 from ..security.url_validator import UrlValidator
 from ..time_utils import utc_now_iso as _generated_at
@@ -213,7 +215,7 @@ async def _fetch_css(url: str, *, domain: str, run: ContextPackRun) -> str | Non
             run.warn("stylesheet_failed", "Stylesheet fetch failed.", url=url, status=response.status_code)
             return None
         return response.content.decode("utf-8", errors="replace")
-    except Exception as err:  # noqa: BLE001
+    except (aiohttp.ClientError, OSError, TimeoutError, ValueError) as err:
         run.warn("stylesheet_failed", "Stylesheet fetch failed.", url=url, error=str(err)[:200])
         return None
 

@@ -151,8 +151,8 @@ class NdjsonSaveStep:
         if self._fp is not None and self._fp is not sys.stdout:
             try:
                 self._fp.close()
-            except Exception as err:  # noqa: BLE001
-                logger.warning("Error closing NDJSON file: %s", err)
+            except OSError as err:
+                logger.warning("Error closing NDJSON file %s: %s", self._output_path, err)
         self._fp = None
         self._manifest.finalize()
         if self._output_path:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -10,7 +11,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ._jsonutil import write_json
 from .time_utils import utc_now_iso
+
+logger = logging.getLogger(__name__)
 
 ACCOUNTING_SCHEMA_VERSION = 1
 ACCOUNTING_ARTIFACT = "run.accounting.json"
@@ -272,9 +276,8 @@ def default_route_steps(
 
 def write_run_accounting(output_dir: Path, accounting: RunAccounting) -> Path:
     """Write ``run.accounting.json`` under ``output_dir``."""
-    output_dir.mkdir(parents=True, exist_ok=True)
     path = output_dir / ACCOUNTING_ARTIFACT
-    path.write_text(json.dumps(accounting.to_dict(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    write_json(path, accounting.to_dict())
     _reference_accounting_artifact(output_dir, path)
     return path
 
@@ -309,7 +312,8 @@ def _reference_accounting_from_agent_context(path: Path, relative: str) -> None:
         return
     try:
         content = path.read_text(encoding="utf-8")
-    except OSError:
+    except OSError as err:
+        logger.warning("Could not link run accounting from %s: %s", path, err)
         return
     if relative in content:
         return
@@ -323,7 +327,8 @@ def _reference_accounting_from_agent_context(path: Path, relative: str) -> None:
 def _reference_accounting_from_pack_metadata(path: Path, relative: str) -> None:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, json.JSONDecodeError) as err:
+        logger.warning("Could not link run accounting from %s: %s", path, err)
         return
     if not isinstance(data, dict):
         return
@@ -334,7 +339,7 @@ def _reference_accounting_from_pack_metadata(path: Path, relative: str) -> None:
     if artifacts.get("accounting") == relative:
         return
     artifacts["accounting"] = relative
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    write_json(path, data)
 
 
 def _jsonable(value: Any) -> Any:

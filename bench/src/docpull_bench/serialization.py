@@ -7,7 +7,7 @@ from typing import Any
 import yaml
 
 
-class _UniqueKeySafeLoader(yaml.SafeLoader):  # type: ignore[misc, no-any-unimported]
+class _UniqueKeySafeLoader(yaml.SafeLoader):  # type: ignore[no-any-unimported]
     """SafeLoader variant that rejects duplicate mapping keys."""
 
 

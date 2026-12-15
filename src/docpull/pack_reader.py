@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import heapq
 import json
+import logging
 import re
 import sqlite3
 from dataclasses import dataclass, field
@@ -13,11 +14,13 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from ._jsonutil import read_json
+from ._jsonutil import read_json, read_ndjson
 from ._jsonutil import stable_id as _stable_id
 from ._jsonutil import truncate as _truncate
 from .models.document import DocumentRecord
 from .time_utils import utc_now_iso
+
+logger = logging.getLogger(__name__)
 
 PACK_READER_SCHEMA_VERSION = 1
 DEFAULT_DOCUMENT_LIMIT = 50
@@ -336,7 +339,11 @@ def _read_documents(
         if not path.exists():
             continue
         if path.suffix in {".ndjson", ".jsonl"}:
-            return _coerce_records(_read_ndjson(path)), _relative_display(pack_dir, path), None
+            return (
+                _coerce_records(read_ndjson(path, error=PackReadError)),
+                _relative_display(pack_dir, path),
+                None,
+            )
         if path.suffix == ".json":
             return _coerce_records(_read_documents_json(path)), _relative_display(pack_dir, path), None
         if path.suffix == ".db":
@@ -413,27 +420,6 @@ def _read_manifest_files(pack_dir: Path, manifest: dict[str, Any]) -> list[dict[
         data["content"] = output_path.read_text(encoding="utf-8")
         records.append(data)
     return records
-
-
-def _read_ndjson(path: Path) -> list[dict[str, Any]]:
-    records: list[dict[str, Any]] = []
-    # Stream line by line so large corpora are never held twice (text + split list).
-    with path.open(encoding="utf-8") as handle:
-        for index, line in enumerate(handle, start=1):
-            if not line.strip():
-                continue
-            records.append(_parse_ndjson_line(path, index, line))
-    return records
-
-
-def _parse_ndjson_line(path: Path, index: int, line: str) -> dict[str, Any]:
-    try:
-        value = json.loads(line)
-    except json.JSONDecodeError as err:
-        raise PackReadError(f"Invalid NDJSON in {path} line {index}: {err}") from err
-    if not isinstance(value, dict):
-        raise PackReadError(f"Invalid NDJSON in {path} line {index}: expected object")
-    return value
 
 
 def _read_documents_json(path: Path) -> list[dict[str, Any]]:
@@ -664,7 +650,9 @@ def _search_with_sqlite(
         from .pipeline.steps.save_sqlite import search_sqlite_documents
 
         hits = search_sqlite_documents(pack.sqlite_path, query, limit=limit)
-    except Exception:
+    except sqlite3.Error as err:
+        # FTS5 rejects many free-text queries; the line scan answers them instead.
+        logger.debug("SQLite search in %s failed, falling back to scan: %s", pack.sqlite_path, err)
         return None, "scan"
     results: list[dict[str, Any]] = []
     for rank, hit in enumerate(hits, start=1):

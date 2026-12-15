@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 
 from ._jsonutil import dict_value as _dict_value
 from ._jsonutil import first_string as _first_string
+from ._jsonutil import iter_ndjson, write_ndjson
 from ._jsonutil import list_value as _list_value
 from ._jsonutil import optional_int as _optional_int
 from ._jsonutil import write_json as _write_json
@@ -117,9 +118,8 @@ def write_raw_contract_sidecars(
 
     acquisition_path = base_dir / "acquisition.routes.json"
     if not acquisition_path.exists():
-        acquisition_path.write_text(
-            json.dumps(_acquisition_routes(records, output_format=output_format), indent=2) + "\n",
-            encoding="utf-8",
+        _write_json(
+            acquisition_path, _acquisition_routes(records, output_format=output_format), ensure_ascii=True
         )
     artifacts["acquisition_routes"] = acquisition_path
     return artifacts
@@ -177,10 +177,7 @@ def ensure_agent_contract_sidecars(
     if listing_items:
         listing_path = pack_dir / "listing.items.ndjson"
         if not listing_path.exists():
-            listing_path.write_text(
-                "\n".join(json.dumps(item, ensure_ascii=False) for item in listing_items) + "\n",
-                encoding="utf-8",
-            )
+            write_ndjson(listing_path, listing_items)
         artifacts["listing_items"] = listing_path
     return artifacts
 
@@ -255,7 +252,7 @@ def validate_pack_contract(
         pack = load_pack(root)
         documents = list(pack.documents)
         citation_payload = pack.citations_payload()
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:  # noqa: BLE001 - any loader failure on a malformed pack is reported as an issue
         load_error = str(err)
         citation_payload = {"sources": []}
         issues.append(_issue("pack_load_failed", f"Pack could not be loaded: {load_error}"))
@@ -498,13 +495,12 @@ def _read_records(pack_dir: Path, *, issues: list[dict[str, Any]] | None = None)
     for name in ("documents.ndjson", "documents.jsonl"):
         records_path = pack_dir / name
         if records_path.exists():
-            records: list[dict[str, Any]] = []
-            for line in records_path.read_text(encoding="utf-8").split("\n"):
-                if line.strip():
-                    item = json.loads(line)
-                    if isinstance(item, dict):
-                        records.append(item)
-            return records
+            # Strict on bad JSON; non-object lines are skipped, not errors.
+            return [
+                item
+                for item in iter_ndjson(records_path, error=OutputContractError, objects_only=False)
+                if isinstance(item, dict)
+            ]
     try:
         from .pack_reader import load_pack
 

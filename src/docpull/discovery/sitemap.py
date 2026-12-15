@@ -128,7 +128,7 @@ class SitemapDiscoverer:
             if sitemaps:
                 logger.debug(f"Found {len(sitemaps)} sitemaps in robots.txt for {base_url}")
             return sitemaps
-        except Exception as e:
+        except (OSError, ValueError) as e:
             logger.debug(f"Failed to get sitemaps from robots.txt: {e}")
             return []
 
@@ -169,7 +169,7 @@ class SitemapDiscoverer:
 
             return response.content
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - HttpClient protocol raises unspecified errors; marks the sitemap unreadable
             logger.debug(f"Failed to fetch sitemap {url}: {e}")
             self._fetch_failed = True
             return None

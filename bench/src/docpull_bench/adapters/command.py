@@ -12,6 +12,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from docpull._fileutil import atomic_write_text
+
 from ..models import BenchmarkInput, Lane, RunObservation
 from ..sanitization import scrub_secrets
 from .base import AdapterError
@@ -63,7 +65,7 @@ class CommandAdapter:
         case_dir.mkdir(parents=True, exist_ok=False)
         input_path = case_dir / "adapter.input.json"
         output_path = case_dir / "adapter.output.json"
-        input_path.write_text(inputs.model_dump_json(indent=2), encoding="utf-8")
+        atomic_write_text(input_path, inputs.model_dump_json(indent=2))
         argv = [
             token.format(input=str(input_path), output=str(output_path))
             for token in shlex.split(self.command)

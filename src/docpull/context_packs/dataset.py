@@ -9,10 +9,12 @@ import io
 import json
 import sqlite3
 from collections import Counter
+from itertools import islice
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlparse
 
+from .._jsonutil import iter_ndjson
 from .common import ContextPackError, write_json
 from .typed import (
     PrepareLevel,
@@ -246,16 +248,11 @@ def _json_summary(path: Path) -> dict[str, Any]:
 
 
 def _ndjson_summary(path: Path) -> dict[str, Any]:
-    rows: list[dict[str, Any]] = []
-    row_count = 0
-    for line in path.read_text(encoding="utf-8").split("\n"):
-        if not line.strip():
-            continue
-        row_count += 1
-        if len(rows) < MAX_SAMPLE_ROWS:
-            parsed = json.loads(line)
-            if isinstance(parsed, dict):
-                rows.append(parsed)
+    # Sample the first rows strictly; count the rest without parsing them.
+    sample = islice(iter_ndjson(path, error=ContextPackError, objects_only=False), MAX_SAMPLE_ROWS)
+    rows: list[dict[str, Any]] = [value for value in sample if isinstance(value, dict)]
+    with path.open(encoding="utf-8", newline="\n") as handle:
+        row_count = sum(1 for line in handle if line.strip())
     fieldnames = sorted({key for row in rows for key in row})
     return _tabular_summary(
         path=path, kind="ndjson", name=path.name, rows=rows, fieldnames=fieldnames, row_count=row_count

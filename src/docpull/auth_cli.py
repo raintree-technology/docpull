@@ -6,7 +6,6 @@ import argparse
 import asyncio
 import base64
 import ipaddress
-import json
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -15,6 +14,7 @@ from urllib.parse import urlparse
 from rich.console import Console
 from rich.markup import escape
 
+from ._jsonutil import write_json
 from .core.fetcher import Fetcher
 from .models.config import AuthConfig, AuthType, DocpullConfig, ProfileName
 from .time_utils import utc_now_iso
@@ -73,8 +73,7 @@ def run_auth_cli(argv: list[str] | None = None) -> int:
                 )
             )
             if args.output:
-                args.output.parent.mkdir(parents=True, exist_ok=True)
-                args.output.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+                write_json(args.output, payload, ensure_ascii=True)
             if args.json_output:
                 console.print_json(data=payload)
             else:
@@ -89,7 +88,7 @@ def run_auth_cli(argv: list[str] | None = None) -> int:
     except AuthCliError as err:
         console.print("[red]Auth error:[/red] " + escape(str(err)))
         return 1
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:  # noqa: BLE001 - CLI boundary: report any failure and exit 1
         console.print("[red]Auth check failed:[/red] " + escape(str(err)))
         return 1
     return 1

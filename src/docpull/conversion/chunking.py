@@ -50,7 +50,7 @@ class TokenCounter:
             self._encoder = tiktoken.get_encoding(encoding)
         except ImportError:
             logger.debug("tiktoken not installed; using character-based estimate")
-        except Exception as err:  # noqa: BLE001
+        except Exception as err:  # noqa: BLE001 - tiktoken may fail fetching its BPE file; fall back to the estimate
             logger.debug("tiktoken init failed (%s); using estimate", err)
 
     def count(self, text: str) -> int:

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import re
 import shutil
@@ -24,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from ._fileutil import file_lock
+from ._jsonutil import write_json
 from .project import (
     _RUN_ID_RE,
     _SYNC_LOCK_FILENAME,
@@ -35,6 +37,8 @@ from .project import (
     load_project_config,
     project_paths,
 )
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "GC_SCHEMA_VERSION",
@@ -158,7 +162,9 @@ def _list_runs(paths: ProjectPaths, state: Path) -> dict[str, float]:
 def _run_payload(run_dir: Path) -> dict[str, Any]:
     try:
         payload = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError) as err:
+        # Callers keep such runs and fall back to the directory mtime.
+        logger.debug("Unreadable run.json in %s: %s", run_dir, err)
         return {}
     return payload if isinstance(payload, dict) else {}
 
@@ -228,13 +234,7 @@ def load_holds(paths: ProjectPaths) -> dict[str, dict[str, Any]]:
 
 
 def _write_holds(paths: ProjectPaths, holds: dict[str, dict[str, Any]]) -> None:
-    path = _holds_path(paths)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(
-        json.dumps({"schema_version": 1, "holds": holds}, indent=2, sort_keys=True) + "\n", "utf-8"
-    )
-    os.replace(tmp, path)
+    write_json(_holds_path(paths), {"schema_version": 1, "holds": holds}, sort_keys=True, ensure_ascii=True)
 
 
 def add_hold(run_id: str, *, reason: str, root: Path | None = None) -> dict[str, Any]:
@@ -305,7 +305,10 @@ def _release_runs(paths: ProjectPaths) -> list[tuple[str, str]]:
         for release_json in sorted(paths.releases.glob("*/release.json")):
             try:
                 payload = json.loads(release_json.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
+            except (OSError, ValueError) as err:
+                logger.warning(
+                    "Unreadable release file %s; its run is not protected by it: %s", release_json, err
+                )
                 continue
             if isinstance(payload, dict):
                 found.append((str(payload.get("run_id") or ""), release_json.parent.name))
@@ -430,7 +433,7 @@ def _size(path: Path) -> int:
             try:
                 total += (Path(directory) / name).lstat().st_size
             except OSError:
-                continue
+                continue  # removed mid-scan: the size is an estimate
     return total
 
 
@@ -494,7 +497,7 @@ def _retention_defaults() -> dict[str, Any]:
     try:
         config = load_project_config(find_project_root(Path.cwd()))
     except ProjectError:
-        return {}
+        return {}  # no readable project config: use the built-in retention defaults
     return config.retention.model_dump() if config.retention is not None else {}
 
 

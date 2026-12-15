@@ -16,6 +16,7 @@ from typing import Any, Final, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ._fileutil import file_sha256
+from ._jsonutil import write_json
 from .models.document import DocumentRecord
 from .models.run import RunIdentity
 from .time_utils import utc_now_iso
@@ -593,7 +594,7 @@ def write_contract_schemas(output_dir: Path) -> list[Path]:
         payload["$schema"] = "https://json-schema.org/draft/2020-12/schema"
         payload["$id"] = f"https://docpull.dev/schemas/{filename}"
         path = output_dir / filename
-        path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        write_json(path, payload, sort_keys=True, ensure_ascii=True)
         written.append(path)
     return written
 

@@ -20,6 +20,8 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
+from docpull._fileutil import atomic_write_text
+from docpull._jsonutil import read_ndjson, write_json
 from pydantic import BaseModel, ConfigDict, Field
 
 from .sanitization import scrub_secrets
@@ -228,7 +230,7 @@ def run_lifecycle_benchmark(*, output_dir: Path) -> tuple[LifecycleReport, Path]
         pass_rate=passed_count / len(checks),
         checks=checks,
     )
-    (run_dir / "report.json").write_text(report.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    atomic_write_text(run_dir / "report.json", report.model_dump_json(indent=2) + "\n")
     (run_dir / "REPORT.md").write_text(lifecycle_markdown(report), encoding="utf-8")
     return report, run_dir
 
@@ -268,7 +270,7 @@ def publish_lifecycle_report(report: LifecycleReport, *, output_dir: Path) -> Pa
         raise ValueError(f"lifecycle publication output already exists: {output_dir}")
     output_dir.mkdir(parents=True)
     report_path = output_dir / "report.json"
-    report_path.write_text(report.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    atomic_write_text(report_path, report.model_dump_json(indent=2) + "\n")
     (output_dir / "REPORT.md").write_text(lifecycle_markdown(report), encoding="utf-8")
     (output_dir / "README.md").write_text(
         "\n".join(
@@ -332,9 +334,7 @@ def publish_lifecycle_report(report: LifecycleReport, *, output_dir: Path) -> Pa
         "generated_at": datetime.now(UTC).isoformat(),
         "files": files,
     }
-    (output_dir / "publication.manifest.json").write_text(
-        json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
+    write_json(output_dir / "publication.manifest.json", manifest, sort_keys=True, ensure_ascii=True)
     return output_dir
 
 
@@ -415,8 +415,8 @@ def _eval_grade_check(pack_dir: Path) -> dict[str, str | int | float | bool | li
 
 def _stable_identity_check(first: Path, second: Path) -> dict[str, str | int | float | bool | list[str]]:
     _prepare(second)
-    first_docs = _read_ndjson(first / "documents.ndjson")
-    second_docs = _read_ndjson(second / "documents.ndjson")
+    first_docs = read_ndjson(first / "documents.ndjson", error=LifecycleError, objects_only=False)
+    second_docs = read_ndjson(second / "documents.ndjson", error=LifecycleError, objects_only=False)
     first_identity = [(row["document_id"], row["content_hash"]) for row in first_docs]
     second_identity = [(row["document_id"], row["content_hash"]) for row in second_docs]
     _require(first_identity == second_identity, "document identities changed across identical preparation")
@@ -488,7 +488,7 @@ def _export_check(pack_dir: Path, work_dir: Path) -> dict[str, str | int | float
         ],
         network_disabled=True,
     )
-    vectors = _read_ndjson(vector_output)
+    vectors = read_ndjson(vector_output, error=LifecycleError, objects_only=False)
     skill_files = sorted(path.name for path in skill_output.rglob("*") if path.is_file())
     _require(len(vectors) == 3, f"expected 3 vector records, received {len(vectors)}")
     _require("SKILL.md" in skill_files, f"Codex export missing SKILL.md: {skill_files}")
@@ -652,7 +652,7 @@ def _run_cli(
                 "NO_PROXY": "",
             }
         )
-    process = subprocess.run(  # noqa: S603 - fixed interpreter and public CLI arguments
+    process = subprocess.run(
         command,
         cwd=cwd,
         env=process_env,
@@ -686,10 +686,6 @@ def _read_json(path: Path) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise LifecycleError(f"expected JSON object in {path.name}")
     return payload
-
-
-def _read_ndjson(path: Path) -> list[dict[str, Any]]:
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
 def _require(condition: object, message: str) -> None:

@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .._jsonutil import write_ndjson
 from ..http.client import AsyncHttpClient
 from ..http.rate_limiter import PerHostRateLimiter
 from ..security.robots import RobotsChecker
@@ -63,10 +64,7 @@ def build_transcript_pack(
         raise ContextPackError("No transcript segments were found.")
 
     segments_path = output_dir / "transcript.segments.ndjson"
-    segments_path.write_text(
-        "".join(json.dumps(segment, ensure_ascii=False, sort_keys=True) + "\n" for segment in segments),
-        encoding="utf-8",
-    )
+    write_ndjson(segments_path, segments, sort_keys=True)
 
     write_json(
         output_dir / "transcript.metadata.json",
