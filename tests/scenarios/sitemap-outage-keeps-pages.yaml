@@ -1,0 +1,28 @@
+name: sitemap-outage-keeps-pages
+description: A sitemap outage keeps the pages discovery already found.
+sources:
+  - name: a
+    url: https://a.example.com/
+    discover: true
+steps:
+  - name: discover from sitemap
+    pages:
+      https://a.example.com/: index page without links
+      https://a.example.com/sitemap.xml: '<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://a.example.com/1</loc></url><url><loc>https://a.example.com/2</loc></url><url><loc>https://a.example.com/3</loc></url><url><loc>https://a.example.com/4</loc></url><url><loc>https://a.example.com/5</loc></url></urlset>'
+      https://a.example.com/1: unique page number 1 topic1
+      https://a.example.com/2: unique page number 2 topic2
+      https://a.example.com/3: unique page number 3 topic3
+      https://a.example.com/4: unique page number 4 topic4
+      https://a.example.com/5: unique page number 5 topic5
+    run: sync --run-id r1
+    expect: {exit: 0, status: success, lock: moved, lock_has: [https://a.example.com/1, https://a.example.com/5]}
+  - name: sitemap down
+    pages:
+      https://a.example.com/sitemap.xml: 503
+    run: sync --run-id r2
+    expect: {exit: 0, status: success, lock: moved, lock_has: [https://a.example.com/1, https://a.example.com/2, https://a.example.com/3, https://a.example.com/4, https://a.example.com/5]}
+  - name: sitemap back without page 5
+    pages:
+      https://a.example.com/sitemap.xml: '<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://a.example.com/1</loc></url><url><loc>https://a.example.com/2</loc></url><url><loc>https://a.example.com/3</loc></url><url><loc>https://a.example.com/4</loc></url></urlset>'
+    run: sync --run-id r3
+    expect: {exit: 0, status: success, lock: moved, lock_has: [https://a.example.com/4], lock_lacks: [https://a.example.com/5]}

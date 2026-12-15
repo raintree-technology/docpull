@@ -1,0 +1,24 @@
+name: export-after-add-keeps-lock
+description: Exporting after adding a source does not lock the unsynced source; a frozen install then refuses.
+sources:
+  - name: a
+    url: https://a.example.com/d
+steps:
+  - name: first sync
+    pages:
+      https://a.example.com/d: alpha docs
+      https://b.example.com/d: beta docs
+    run: sync --run-id r1
+    expect: {exit: 0, status: success, lock: moved}
+  - name: add b
+    run: add https://b.example.com/d --name b
+    expect: {exit: 0, lock: kept}
+  - name: export
+    run: export context-pack --target claude
+    expect: {exit: 0, lock: kept, lock_lacks: [https://b.example.com/d]}
+  - name: frozen install refuses the drifted lock
+    run: install --frozen
+    expect: {exit: 1, lock: kept}
+  - name: sync locks b
+    run: sync --run-id r2
+    expect: {exit: 0, status: success, lock: moved, lock_has: [https://a.example.com/d, https://b.example.com/d]}
