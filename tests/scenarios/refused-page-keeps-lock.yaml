@@ -1,0 +1,23 @@
+name: refused-page-keeps-lock
+description: A locked page that answers 401 fails the sync (exit 1) and leaves the lock on the last good run.
+sources:
+  - name: a
+    url: https://a.example.com/
+    discovered_urls: [https://a.example.com/1]
+steps:
+  - name: first sync
+    pages:
+      https://a.example.com/: index
+      https://a.example.com/1: one refunds
+    run: sync --run-id r1
+    expect: {exit: 0, status: success, lock: moved, lock_has: [https://a.example.com/1]}
+  - name: page answers 401
+    pages:
+      https://a.example.com/1: 401
+    run: sync --run-id r2
+    expect: {exit: 1, status: partial, lock: kept, lock_has: [https://a.example.com/1]}
+  - name: page back
+    pages:
+      https://a.example.com/1: one refunds again
+    run: sync --run-id r3
+    expect: {exit: 0, status: success, lock: moved, lock_has: [https://a.example.com/1]}
