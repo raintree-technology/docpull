@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import stat
 from pathlib import Path
@@ -103,13 +104,16 @@ def test_strict_reader_raises_with_line_number(tmp_path: Path) -> None:
         read_ndjson(target, error=_Error)
 
 
-def test_lenient_reader_skips_bad_lines(tmp_path: Path) -> None:
+def test_lenient_reader_skips_bad_lines(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     target = tmp_path / "records.ndjson"
     target.write_text('{"a": 1}\nnot json\n[1]\n{"a": 2}\r\n', encoding="utf-8")
-    assert read_ndjson(target, lenient=True) == [{"a": 1}, {"a": 2}]
+    with caplog.at_level(logging.WARNING, logger="docpull._jsonutil"):
+        assert read_ndjson(target, lenient=True, skip_log_level=logging.WARNING) == [{"a": 1}, {"a": 2}]
+    assert "line 2" in caplog.text and "line 3" in caplog.text
     assert read_ndjson(target, lenient=True, objects_only=False) == [{"a": 1}, [1], {"a": 2}]
 
 
 def test_missing_file_raises_error(tmp_path: Path) -> None:
     with pytest.raises(_Error, match="Missing required file"):
         read_ndjson(tmp_path / "absent.ndjson", error=_Error)
+

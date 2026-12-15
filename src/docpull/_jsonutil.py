@@ -13,12 +13,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
 from ._fileutil import atomic_open, atomic_write_text
+
+logger = logging.getLogger(__name__)
 
 _SLUG_RE = re.compile(r"[^a-zA-Z0-9]+")
 
@@ -95,6 +98,7 @@ def _parse_ndjson_lines(
     error: type[Exception],
     lenient: bool,
     objects_only: bool,
+    skip_log_level: int,
 ) -> Iterator[tuple[int, Any]]:
     for index, line in enumerate(lines, start=1):
         if not line.strip():
@@ -102,11 +106,13 @@ def _parse_ndjson_lines(
         try:
             value = json.loads(line)
         except json.JSONDecodeError as err:
-            if lenient:  # lenient readers skip unparseable lines by contract
+            if lenient:  # lenient readers skip unparseable lines by contract, and say so
+                logger.log(skip_log_level, "Skipping invalid NDJSON in %s line %d: %s", source, index, err)
                 continue
             raise error(f"Invalid NDJSON in {source} line {index}: {err}") from err
         if objects_only and not isinstance(value, dict):
             if lenient:
+                logger.log(skip_log_level, "Skipping non-object NDJSON in %s line %d", source, index)
                 continue
             raise error(f"Invalid NDJSON in {source} line {index}: expected object")
         yield index, value
@@ -119,15 +125,22 @@ def iter_ndjson_text(
     error: type[Exception] = ValueError,
     lenient: bool = False,
     objects_only: bool = True,
+    skip_log_level: int = logging.DEBUG,
 ) -> Iterator[Any]:
     """Yield the values of NDJSON ``text``, splitting only on ``\\n``.
 
     Strict by default: a bad line raises ``error`` naming ``source`` and the
     line number. ``lenient=True`` skips bad lines (and non-objects when
-    ``objects_only``). Blank lines are always skipped.
+    ``objects_only``), logging each at ``skip_log_level``. Blank lines are
+    always skipped.
     """
     for _, value in _parse_ndjson_lines(
-        text.split("\n"), source=source, error=error, lenient=lenient, objects_only=objects_only
+        text.split("\n"),
+        source=source,
+        error=error,
+        lenient=lenient,
+        objects_only=objects_only,
+        skip_log_level=skip_log_level,
     ):
         yield value
 
@@ -138,6 +151,7 @@ def iter_ndjson_numbered(
     error: type[Exception] = ValueError,
     lenient: bool = False,
     objects_only: bool = True,
+    skip_log_level: int = logging.DEBUG,
 ) -> Iterator[tuple[int, Any]]:
     """Stream ``(line_number, value)`` pairs from the NDJSON file at ``path``.
 
@@ -148,7 +162,12 @@ def iter_ndjson_numbered(
         raise error(f"Missing required file: {path}")
     with path.open(encoding="utf-8", newline="\n") as handle:
         yield from _parse_ndjson_lines(
-            handle, source=str(path), error=error, lenient=lenient, objects_only=objects_only
+            handle,
+            source=str(path),
+            error=error,
+            lenient=lenient,
+            objects_only=objects_only,
+            skip_log_level=skip_log_level,
         )
 
 
@@ -158,9 +177,12 @@ def iter_ndjson(
     error: type[Exception] = ValueError,
     lenient: bool = False,
     objects_only: bool = True,
+    skip_log_level: int = logging.DEBUG,
 ) -> Iterator[Any]:
     """Stream the values of the NDJSON file at ``path``; see :func:`iter_ndjson_numbered`."""
-    for _, value in iter_ndjson_numbered(path, error=error, lenient=lenient, objects_only=objects_only):
+    for _, value in iter_ndjson_numbered(
+        path, error=error, lenient=lenient, objects_only=objects_only, skip_log_level=skip_log_level
+    ):
         yield value
 
 
@@ -170,9 +192,14 @@ def read_ndjson(
     error: type[Exception] = ValueError,
     lenient: bool = False,
     objects_only: bool = True,
+    skip_log_level: int = logging.DEBUG,
 ) -> list[Any]:
     """Load an NDJSON file into a list; strict by default (see :func:`iter_ndjson`)."""
-    return list(iter_ndjson(path, error=error, lenient=lenient, objects_only=objects_only))
+    return list(
+        iter_ndjson(
+            path, error=error, lenient=lenient, objects_only=objects_only, skip_log_level=skip_log_level
+        )
+    )
 
 
 def stable_id(prefix: str, *parts: str) -> str:
