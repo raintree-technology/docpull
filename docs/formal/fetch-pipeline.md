@@ -1,7 +1,6 @@
 # Fetch run lifecycle
 
-Checked by `tests/test_model_fetch_pipeline.py` (explicit-state model) and
-`tests/test_fetch_lifecycle.py` (real code). Source: `core/fetcher.py`,
+Regression tests against the real code: `tests/test_fetch_lifecycle.py`. Source: `core/fetcher.py`,
 `pipeline/base.py`, `pipeline/steps/*`.
 
 Colors: no color = works, red = bug found, green = fixed. Every bug
@@ -50,16 +49,3 @@ page (the page is recorded, then the run ends CANCELLED).
 
 Known limit, not changed: resume after a cancel or crash mid-discovery fetches
 only the URLs found so far; it does not resume discovery.
-
-## Model
-
-Invariants, checked over every interleaving of discovery, 1 to 2 workers, cancel,
-step failures, discovery errors, and bookkeeping errors:
-
-1. The run always terminates (no deadlock) with at most one terminal event.
-2. Each failed URL has exactly one FETCH_FAILED.
-3. Saved, skipped, and failed counters equal the per-URL outcomes.
-4. The cache and frontier never claim a file that was not written.
-5. A saved page is done in the frontier.
-6. Resume keeps exactly the unfinished URLs, never a done one, and never an
-   empty resume after an interrupted run.

@@ -1,4 +1,4 @@
-"""Regression tests for cache/lock semantics found by tests/test_model_cache_lock.py."""
+"""Regression tests for cache/lock semantics (see docs/formal/cache-lock.md)."""
 
 from __future__ import annotations
 

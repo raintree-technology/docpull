@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `tests/test_sync_properties.py` replaces the hand-written models in
+  `tests/test_model_*.py`. It drives the real sync, remove, add, export and
+  frozen install code in random order and checks the lock contract after each
+  step. The old models never imported `docpull`.
+
 ### Security
 
 - Lock soupsieve 4.1.4 in `uv.lock` and `bench/uv.lock` to clear two soupsieve

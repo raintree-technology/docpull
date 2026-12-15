@@ -1,4 +1,4 @@
-"""Regression tests for bugs found by the crawl/politeness model (tests/test_model_crawl_politeness.py)."""
+"""Regression tests for crawl and politeness bugs (see docs/formal/crawl-politeness.md)."""
 
 from __future__ import annotations
 

@@ -1,7 +1,7 @@
 # Cache and lock flow
 
 What a user sees from `docpull sync` to `docpull install --frozen`, and which
-steps the model in `tests/test_model_cache_lock.py` found broken.
+steps were found broken.
 
 ```mermaid
 stateDiagram-v2
@@ -54,13 +54,18 @@ Fixed (bug found, fixed, regression test in `tests/test_cache_lock_regressions.p
 | Lost source | A source that raised was dropped from the lock while still listed under `sources` | runs with `source_sync_failed` keep the old pin |
 | Export | `export --run old` repinned the lock to the old run; with no lock it pinned a partial run | export records itself and never changes the pinned run |
 
-Model invariants (all hold on the fixed model, each fixed bug is re-enabled as a mutant that must fail):
+`tests/test_sync_properties.py` runs random sequences of sync, scoped and
+dry-run syncs, remove, add, export and frozen install against the real code,
+while pages publish new versions or answer 401, 403, 404, 410, 429, 500 or 503.
+After every step it checks:
 
-1. The lock matches the cached content it points to, and its archive exists.
-2. A crash never leaves the lock or config unreadable.
-3. Every source named in the lock has pinned evidence.
-4. Removed sources leave the lock.
-5. Only complete successful runs pin the lock.
-6. Failed and dry runs do not move the lock.
-7. Export never repins; dry runs and frozen installs never touch config, lock or network.
-8. Cached content is never emptied and runs never record content newer than upstream.
+1. A sync never drops a locked page that is still live. Only a 404 or 410, or
+   removing its source, takes a page out of the lock.
+2. Scoped syncs, dry runs and export never move the pinned run.
+3. Frozen install never writes `docpull.yaml` or the lock.
+4. Remove takes the source out of the lock and keeps every other source's pages.
+5. The pinned run exists and has documents for every source the lock names.
+6. `docpull.yaml` always parses.
+
+Not checked by it: crash mid write, cache contents and conditional requests.
+Those have regression tests only.

@@ -40,7 +40,11 @@ env:
   UV_VERSION: "0.13.4"
 
 jobs:
+  validate:
+    uses: ./.github/workflows/ci.yml
+
   build:
+    needs: validate
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
