@@ -116,4 +116,3 @@ def test_lenient_reader_skips_bad_lines(tmp_path: Path, caplog: pytest.LogCaptur
 def test_missing_file_raises_error(tmp_path: Path) -> None:
     with pytest.raises(_Error, match="Missing required file"):
         read_ndjson(tmp_path / "absent.ndjson", error=_Error)
-
