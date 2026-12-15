@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
+from ._jsonutil import iter_ndjson, write_json
 
 FORMATS = ("cyclonedx", "spdx", "record")
 _NAMESPACE = uuid.UUID("6f1b2c43-5d0e-4f43-9d5c-6a8f0c2d7e11")
@@ -34,9 +35,7 @@ def _locked(root: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     records: list[dict[str, Any]] = []
     documents = paths.runs / str(run_id) / "documents.jsonl" if run_id else None
     if documents is not None and documents.exists():
-        for line in documents.read_text(encoding="utf-8").split("\n"):
-            if line.strip():
-                records.append(json.loads(line))
+        records.extend(iter_ndjson(documents, error=ProjectError, objects_only=False))
     return lock, records
 
 
@@ -278,13 +277,12 @@ def run_inventory_cli(argv: list[str] | None = None) -> int:
     except (ProjectError, ValueError) as err:
         print(f"docpull inventory: {err}", file=sys.stderr)
         return 2
-    text = json.dumps(document, indent=2, ensure_ascii=False) + "\n"
     if args.output:
-        args.output.write_text(text, encoding="utf-8")
+        write_json(args.output, document)
         pages = len(document.get("components") or document.get("packages") or document.get("pages") or [])
         print(f"Wrote {args.format} inventory with {pages} pages to {args.output}")
     else:
-        sys.stdout.write(text)
+        sys.stdout.write(json.dumps(document, indent=2, ensure_ascii=False) + "\n")
     return 0
 
 

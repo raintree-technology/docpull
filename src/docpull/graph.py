@@ -14,6 +14,7 @@ from typing import Any
 from rich.console import Console
 from rich.markup import escape
 
+from ._jsonutil import read_ndjson, write_ndjson
 from ._jsonutil import stable_id as _stable_id
 from ._jsonutil import write_json as _write_json
 from .pack_reader import LocalPack, PackReadError, load_pack
@@ -131,7 +132,7 @@ def run_graph_cli(argv: list[str] | None = None) -> int:
     except (GraphError, PackReadError, PackToolError) as err:
         console.print("[red]Graph error:[/red] " + escape(str(err)))
         return 1
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:  # noqa: BLE001 - CLI boundary: report any failure and exit 1
         console.print("[red]Graph command failed:[/red] " + escape(str(err)))
         return 1
     return 1
@@ -166,8 +167,8 @@ def build_graph(
     graph_path = pack.pack_dir / "graph.json"
     markdown_path = pack.pack_dir / "GRAPH.md"
 
-    _write_ndjson(node_path, nodes)
-    _write_ndjson(edge_path, edges)
+    write_ndjson(node_path, nodes)
+    write_ndjson(edge_path, edges)
 
     entity_nodes = [node for node in nodes if node.get("type") == "entity"]
     edge_types = Counter(str(edge.get("type") or "unknown") for edge in edges)
@@ -209,8 +210,8 @@ def load_graph(pack_dir: Path | str) -> dict[str, Any]:
     if not graph_path.exists():
         raise GraphError(f"Missing graph artifacts in {root}. Run `docpull graph build {root}`.")
     graph = _read_json(graph_path)
-    nodes = _read_ndjson(root / "graph.nodes.ndjson")
-    edges = _read_ndjson(root / "graph.edges.ndjson")
+    nodes = read_ndjson(root / "graph.nodes.ndjson", error=GraphError)
+    edges = read_ndjson(root / "graph.edges.ndjson", error=GraphError)
     return {
         "schema_version": GRAPH_SCHEMA_VERSION,
         "generated_at": utc_now_iso(),
@@ -1036,33 +1037,6 @@ def _read_json(path: Path) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise GraphError(f"Invalid graph JSON in {path}: expected object")
     return payload
-
-
-def _write_ndjson(path: Path, records: list[dict[str, Any]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records),
-        encoding="utf-8",
-    )
-
-
-def _read_ndjson(path: Path) -> list[dict[str, Any]]:
-    try:
-        lines = path.read_text(encoding="utf-8").split("\n")
-    except FileNotFoundError as err:
-        raise GraphError(f"Missing graph file: {path}") from err
-    records: list[dict[str, Any]] = []
-    for index, line in enumerate(lines, start=1):
-        if not line.strip():
-            continue
-        try:
-            value = json.loads(line)
-        except json.JSONDecodeError as err:
-            raise GraphError(f"Invalid NDJSON in {path} line {index}: {err}") from err
-        if not isinstance(value, dict):
-            raise GraphError(f"Invalid NDJSON in {path} line {index}: expected object")
-        records.append(value)
-    return records
 
 
 def _keywords(value: str) -> list[str]:

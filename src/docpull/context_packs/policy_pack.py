@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
+from .._jsonutil import iter_ndjson, write_ndjson
 from ..contracts import stable_id
 from ..policy import PolicyConfig
 from .common import (
@@ -16,7 +16,6 @@ from .common import (
     ContextPackError,
     ContextPackRun,
     PageSnapshot,
-    append_ndjson,
     artifact_ref,
     domain_from_input,
     ensure_policy_for_domain,
@@ -129,8 +128,8 @@ def build_policy_pack(
     policies_path = run.output_dir / "policies.ndjson"
     clauses_path = run.output_dir / "policy.clauses.ndjson"
     changes_path = run.output_dir / "policy.changes.json"
-    append_ndjson(policies_path, policy_documents)
-    append_ndjson(clauses_path, clauses)
+    write_ndjson(policies_path, policy_documents)
+    write_ndjson(clauses_path, clauses)
     write_json(
         changes_path,
         {
@@ -295,8 +294,8 @@ def _clause_changes(baseline_pack: Path, current: list[dict[str, Any]]) -> list[
         raise ContextPackError(f"Baseline policy pack has no policy.clauses.ndjson: {baseline_pack}")
     previous = [
         value
-        for line in path.read_text(encoding="utf-8").split("\n")
-        if line.strip() and isinstance((value := json.loads(line)), dict)
+        for value in iter_ndjson(path, error=ContextPackError, objects_only=False)
+        if isinstance(value, dict)
     ]
     old_by_id = {str(item.get("clause_id")): item for item in previous if item.get("clause_id")}
     new_by_id = {str(item.get("clause_id")): item for item in current if item.get("clause_id")}

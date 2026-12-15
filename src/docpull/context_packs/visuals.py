@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
+from .._jsonutil import iter_ndjson, write_ndjson
 from ..policy import PolicyConfig
 from ..time_utils import utc_now_iso as _generated_at
 from .common import (
@@ -23,7 +24,6 @@ from .common import (
     ContextPackError,
     ContextPackRun,
     PageSnapshot,
-    append_ndjson,
     artifact_ref,
     css_url_values,
     domain_from_input,
@@ -84,7 +84,7 @@ def build_image_pack(
     images_path = output_dir / "images.ndjson"
     assets_path = output_dir / "image.assets.json"
     image_records = [asset.to_dict() for asset in assets]
-    append_ndjson(images_path, image_records)
+    write_ndjson(images_path, image_records)
     write_json(
         assets_path,
         {
@@ -248,15 +248,7 @@ def _pages_from_pack(pack_dir: Path) -> list[PageSnapshot]:
     if not records_path.exists():
         raise ContextPackError(f"Pack has no documents.ndjson: {pack_dir}")
     pages: list[PageSnapshot] = []
-    for line in records_path.read_text(encoding="utf-8").split("\n"):
-        if not line.strip():
-            continue
-        try:
-            record = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(record, dict):
-            continue
+    for record in iter_ndjson(records_path, lenient=True):
         url = str(record.get("url") or "")
         content = str(record.get("content") or "")
         if url and content:

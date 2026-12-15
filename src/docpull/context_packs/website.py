@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
+from .._jsonutil import iter_ndjson, write_ndjson
 from ..contracts import (
     ArtifactEntry,
     ArtifactManifest,
@@ -331,10 +332,7 @@ def build_website_pack(
             )
 
     documents_path = output / "documents.ndjson"
-    documents_path.write_text(
-        "".join(json.dumps(item, ensure_ascii=False, sort_keys=True) + "\n" for item in document_rows),
-        encoding="utf-8",
-    )
+    write_ndjson(documents_path, document_rows, sort_keys=True)
     produced_paths.add("documents.ndjson")
     for generated_dir in (output / "acquired", output / "http-cache"):
         if generated_dir.is_dir():
@@ -718,15 +716,7 @@ def _baseline_document_rows(root: Path) -> dict[tuple[str, str], dict[str, Any]]
     path = root.resolve() / "documents.ndjson"
     if not path.is_file():
         return rows
-    for line in path.read_text(encoding="utf-8").split("\n"):
-        if not line.strip():
-            continue
-        try:
-            item = json.loads(line)
-        except json.JSONDecodeError as err:
-            raise ContextPackError(f"Baseline documents.ndjson is invalid: {err}") from err
-        if not isinstance(item, dict):
-            raise ContextPackError("Baseline documents.ndjson must contain objects.")
+    for item in iter_ndjson(path, error=ContextPackError):
         document_id = item.get("document_id")
         document_version = item.get("document_version") or item.get("content_hash")
         if isinstance(document_id, str) and isinstance(document_version, str):

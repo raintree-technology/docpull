@@ -15,6 +15,7 @@ from urllib.parse import quote, urlparse
 from bs4 import BeautifulSoup, Tag
 from defusedxml import ElementTree
 
+from .._jsonutil import write_ndjson
 from ..document_parse import DocumentParseError, ParsedDocument, parse_one_document
 from ..http.client import AsyncHttpClient
 from ..http.rate_limiter import PerHostRateLimiter
@@ -81,10 +82,7 @@ def build_paper_pack(
         ).model_dump(mode="json"),
     )
 
-    references_path.write_text(
-        "".join(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n" for row in reference_rows),
-        encoding="utf-8",
-    )
+    write_ndjson(references_path, reference_rows, sort_keys=True)
     return write_typed_pack(
         workflow=PAPER_WORKFLOW,
         output_format="paper",

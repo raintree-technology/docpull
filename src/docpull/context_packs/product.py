@@ -11,6 +11,7 @@ from urllib.parse import urljoin, urlparse
 
 from bs4 import Tag
 
+from .._jsonutil import write_ndjson
 from ..policy import PolicyConfig
 from ..time_utils import utc_now_iso as _generated_at
 from .common import (
@@ -18,7 +19,6 @@ from .common import (
     ContextPackError,
     ContextPackRun,
     PageSnapshot,
-    append_ndjson,
     artifact_ref,
     domain_from_input,
     ensure_policy_for_domain,
@@ -127,7 +127,7 @@ def build_product_pack(
 
     products_path = run.output_dir / "products.ndjson"
     pricing_path = run.output_dir / "pricing.matrix.json"
-    append_ndjson(products_path, products)
+    write_ndjson(products_path, products)
     write_json(
         pricing_path,
         {

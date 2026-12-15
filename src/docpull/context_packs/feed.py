@@ -21,7 +21,7 @@ from defusedxml import ElementTree
 
 from .._jsonutil import decode_body as _decode_response
 from .._jsonutil import first_string as _first_string
-from .._jsonutil import slugify
+from .._jsonutil import slugify, write_ndjson
 from .._jsonutil import string_list as _string_list
 from ..conversion.chunking import TokenCounter, chunk_markdown
 from ..http.client import AsyncHttpClient
@@ -143,79 +143,79 @@ def build_feed_pack(
     records: list[DocumentRecord] = []
     item_entries: list[dict[str, Any]] = []
 
-    with documents_path.open("w", encoding="utf-8") as ndjson:
-        for index, item in enumerate(items, start=1):
-            item_markdown = _item_markdown(item, feed=feed)
-            source_path = sources_dir / f"{index:03d}-{_slugify(item.title)}.md"
-            source_path.write_text(item_markdown, encoding="utf-8")
-            chunks = chunk_markdown(item_markdown, max_tokens=chunk_tokens, counter=counter)
-            if not chunks:
-                chunks = chunk_markdown(
-                    f"# {item.title}\n\n{item_markdown}",
-                    max_tokens=chunk_tokens,
-                    counter=counter,
-                )
-            for chunk in chunks:
-                record = DocumentRecord.from_page(
-                    url=item.url,
-                    title=item.title,
-                    content=chunk.text,
-                    metadata={
-                        "feed_title": feed.title,
-                        "feed_url": source_payload.source_url,
-                        "feed_home_url": feed.home_url,
-                        "feed_description": feed.description,
-                        "feed_item_id": item.item_id,
-                        "feed_item_index": index,
-                        "discovered_from": source_payload.discovered_from,
-                        "published_at": item.published_at,
-                        "updated_at": item.updated_at,
-                        "authors": item.authors,
-                        "categories": item.categories,
-                        "source_document_hash": source_hash,
-                        "source_path": artifact_ref(output_dir, source_path),
-                    },
-                    extraction={
-                        "workflow": FEED_WORKFLOW,
-                        "parsed_at": utc_now_iso(),
-                        "feed_format": feed.feed_format,
-                        "source_content_type": source_payload.content_type,
-                    },
-                    source_type="feed_item",
-                    content_type="text/markdown",
-                    mime_type="text/markdown",
-                    route={
-                        "name": "local-feed-parse",
-                        "output_format": "feed",
-                        "source_kind": source_payload.source_kind,
-                        "source_url": source_payload.source_url,
-                        "discovered_from": source_payload.discovered_from,
-                        "feed_format": feed.feed_format,
-                    },
-                    rights=default_rights_state(),
-                    chunk_index=chunk.index if len(chunks) > 1 else None,
-                    chunk_heading=chunk.heading if len(chunks) > 1 else None,
-                    token_count=chunk.token_count,
-                )
-                records.append(record)
-                manifest.add_record(record, source_path)
-                ndjson.write(
-                    json.dumps(record.model_dump(mode="json", exclude_none=True), ensure_ascii=False)
-                )
-                ndjson.write("\n")
-            item_entries.append(
-                _public_item(
-                    item,
-                    index=index,
-                    feed=feed,
-                    source_path=source_path,
-                    output_dir=output_dir,
-                )
+    for index, item in enumerate(items, start=1):
+        item_markdown = _item_markdown(item, feed=feed)
+        source_path = sources_dir / f"{index:03d}-{_slugify(item.title)}.md"
+        source_path.write_text(item_markdown, encoding="utf-8")
+        chunks = chunk_markdown(item_markdown, max_tokens=chunk_tokens, counter=counter)
+        if not chunks:
+            chunks = chunk_markdown(
+                f"# {item.title}\n\n{item_markdown}",
+                max_tokens=chunk_tokens,
+                counter=counter,
             )
+        for chunk in chunks:
+            record = DocumentRecord.from_page(
+                url=item.url,
+                title=item.title,
+                content=chunk.text,
+                metadata={
+                    "feed_title": feed.title,
+                    "feed_url": source_payload.source_url,
+                    "feed_home_url": feed.home_url,
+                    "feed_description": feed.description,
+                    "feed_item_id": item.item_id,
+                    "feed_item_index": index,
+                    "discovered_from": source_payload.discovered_from,
+                    "published_at": item.published_at,
+                    "updated_at": item.updated_at,
+                    "authors": item.authors,
+                    "categories": item.categories,
+                    "source_document_hash": source_hash,
+                    "source_path": artifact_ref(output_dir, source_path),
+                },
+                extraction={
+                    "workflow": FEED_WORKFLOW,
+                    "parsed_at": utc_now_iso(),
+                    "feed_format": feed.feed_format,
+                    "source_content_type": source_payload.content_type,
+                },
+                source_type="feed_item",
+                content_type="text/markdown",
+                mime_type="text/markdown",
+                route={
+                    "name": "local-feed-parse",
+                    "output_format": "feed",
+                    "source_kind": source_payload.source_kind,
+                    "source_url": source_payload.source_url,
+                    "discovered_from": source_payload.discovered_from,
+                    "feed_format": feed.feed_format,
+                },
+                rights=default_rights_state(),
+                chunk_index=chunk.index if len(chunks) > 1 else None,
+                chunk_heading=chunk.heading if len(chunks) > 1 else None,
+                token_count=chunk.token_count,
+            )
+            records.append(record)
+            manifest.add_record(record, source_path)
+        item_entries.append(
+            _public_item(
+                item,
+                index=index,
+                feed=feed,
+                source_path=source_path,
+                output_dir=output_dir,
+            )
+        )
+    write_ndjson(documents_path, (record.model_dump(mode="json", exclude_none=True) for record in records))
 
     manifest_path = manifest.finalize()
-    _write_ndjson(feed_items_path, item_entries)
-    _write_ndjson(listing_items_path, [_listing_item(entry) for entry in item_entries])
+    write_ndjson(feed_items_path, (_drop_none(entry) for entry in item_entries), sort_keys=True)
+    write_ndjson(
+        listing_items_path,
+        (_drop_none(_listing_item(entry)) for entry in item_entries),
+        sort_keys=True,
+    )
     index_payload = _index_payload(feed, item_entries=item_entries, record_count=len(records))
     freshness_payload = _freshness_payload(feed, item_entries=item_entries)
     write_json(index_path, index_payload)
@@ -744,13 +744,6 @@ def _summary_markdown(index_payload: dict[str, Any], freshness_payload: dict[str
         date = item.get("published_at") or item.get("updated_at") or "undated"
         lines.append(f"- [{item['item_citation_id']}] [{item['title']}]({item['url']}) - {date}")
     return "\n".join(lines).rstrip() + "\n"
-
-
-def _write_ndjson(path: Path, rows: list[dict[str, Any]]) -> None:
-    path.write_text(
-        "".join(json.dumps(_drop_none(row), ensure_ascii=False, sort_keys=True) + "\n" for row in rows),
-        encoding="utf-8",
-    )
 
 
 def _drop_none(value: dict[str, Any]) -> dict[str, Any]:

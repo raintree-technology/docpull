@@ -11,6 +11,7 @@ from urllib.parse import quote, unquote, urlparse
 
 from bs4 import BeautifulSoup, Tag
 
+from .._jsonutil import write_ndjson
 from ..conversion.markdown import HtmlToMarkdown
 from .common import ContextPackError, write_json
 from .typed import (
@@ -85,13 +86,10 @@ def build_wiki_pack(
     metadata_path = output_dir / "wiki.metadata.json"
     sections_path = output_dir / "wiki.sections.ndjson"
     write_json(metadata_path, WikiMetadataArtifact.model_validate(metadata_payload).model_dump(mode="json"))
-    sections_path.write_text(
-        "".join(
-            json.dumps(section, ensure_ascii=False, sort_keys=True) + "\n"
-            for page in page_metadata
-            for section in page.get("sections", [])
-        ),
-        encoding="utf-8",
+    write_ndjson(
+        sections_path,
+        (section for page in page_metadata for section in page.get("sections", [])),
+        sort_keys=True,
     )
     return write_typed_pack(
         workflow=WIKI_WORKFLOW,
