@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
-import json
 import logging
 import re
 from collections.abc import AsyncGenerator
@@ -32,6 +31,7 @@ from typing import Any, cast
 from urllib.parse import urldefrag
 
 from ._jsonutil import dict_value as _dict_value
+from ._jsonutil import read_json
 
 logger = logging.getLogger(__name__)
 
@@ -82,7 +82,7 @@ def read_cache_validators(cache_dir: Path) -> dict[str, dict[str, str]]:
     """Read ETag / Last-Modified per URL from a project fetch cache manifest, read-only."""
     manifest = cache_dir / "manifest.json"
     try:
-        data = json.loads(manifest.read_text(encoding="utf-8"))
+        data = read_json(manifest, error=ValueError, required=False)
     except (OSError, ValueError):
         return {}
     if not isinstance(data, dict):

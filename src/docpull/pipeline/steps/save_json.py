@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
-import os
-import tempfile
 from pathlib import Path
-from typing import TextIO
+from typing import IO
 
+from ..._fileutil import atomic_open, atomic_write_text
 from ...models.document import DocumentRecord
 from ...models.events import EventType, FetchEvent
 from ...models.run import RunIdentity
@@ -64,8 +64,10 @@ class JsonSaveStep:
         self._base_dir = base_output_dir.resolve()
         self._output_file = self._base_dir / filename
         self._document_count = 0
-        self._temp_file: TextIO | None = None
-        self._temp_path: str | None = None
+        self._temp_file: IO[str] | None = None
+        # Holds the open atomic_open() context: closing it fsyncs the temp file
+        # and replaces the output; aborting it removes the temp file.
+        self._temp_stack: contextlib.ExitStack | None = None
         self._first_doc = True
         self._run_identity = run_identity
         self._manifest = CorpusManifest(
@@ -74,18 +76,16 @@ class JsonSaveStep:
             run_identity=run_identity,
         )
 
-    def _ensure_temp_file(self) -> TextIO:
+    def _ensure_temp_file(self) -> IO[str]:
         """Create temp file for streaming writes if not already open."""
         if self._temp_file is None:
-            self._base_dir.mkdir(parents=True, exist_ok=True)
-            fd, self._temp_path = tempfile.mkstemp(
-                suffix=".json",
-                prefix=".docpull_",
-                dir=self._base_dir,
-            )
-            self._temp_file = os.fdopen(fd, "w", encoding="utf-8")
-            self._temp_file.write('{\n  "documents": [\n')
+            stack = contextlib.ExitStack()
+            handle: IO[str] = stack.enter_context(atomic_open(self._output_file, "w"))
+            self._temp_file = handle
+            self._temp_stack = stack
+            handle.write('{\n  "documents": [\n')
             self._first_doc = True
+            return handle
         return self._temp_file
 
     async def execute(
@@ -161,12 +161,12 @@ class JsonSaveStep:
                 "document_count": 0,
                 "documents": [],
             }
-            with open(self._output_file, "w", encoding="utf-8") as f:
-                json.dump(output, f, indent=2, ensure_ascii=False)
+            atomic_write_text(self._output_file, json.dumps(output, indent=2, ensure_ascii=False))
             self._manifest.finalize()
             logger.info(f"Saved 0 documents to {self._output_file}")
             return self._output_file
 
+        stack = self._temp_stack
         try:
             self._temp_file.write("\n  ],\n")
             self._temp_file.write(f'  "schema_version": {OUTPUT_CONTRACT_SCHEMA_VERSION},\n')
@@ -177,43 +177,31 @@ class JsonSaveStep:
                 self._temp_file.write(f'  "run": {run_json},\n')
             self._temp_file.write(f'  "document_count": {self._document_count}\n')
             self._temp_file.write("}\n")
-            self._temp_file.close()
-            self._temp_file = None
-
-            # Atomic rename (temp_path is guaranteed set if temp_file was set)
-            if self._temp_path is None:
-                raise RuntimeError("Temporary JSON output path was not initialized")
-            os.replace(self._temp_path, self._output_file)
-            self._manifest.finalize()
-            logger.info(f"Saved {self._document_count} documents to {self._output_file}")
-
-        except Exception:
-            if self._temp_file:
-                self._temp_file.close()
-                self._temp_file = None
-            if self._temp_path and os.path.exists(self._temp_path):
-                try:
-                    os.unlink(self._temp_path)
-                except OSError:
-                    logger.warning(
-                        "Could not remove temporary JSON output %s", self._temp_path, exc_info=True
-                    )
+        except BaseException:
+            self._abort_temp_file()
             raise
-
+        self._temp_file = None
+        self._temp_stack = None
+        if stack is not None:
+            stack.close()  # fsync, then atomically replace the output file
+        self._manifest.finalize()
+        logger.info(f"Saved {self._document_count} documents to {self._output_file}")
         return self._output_file
+
+    def _abort_temp_file(self) -> None:
+        """Drop the streamed temp file without touching the output file."""
+        stack, self._temp_stack, self._temp_file = self._temp_stack, None, None
+        if stack is None:
+            return
+        try:
+            stack.__exit__(RuntimeError, RuntimeError("JSON output aborted"), None)
+        except Exception:  # noqa: BLE001 - cleanup must not mask the original failure
+            logger.warning("Could not remove temporary JSON output for %s", self._output_file, exc_info=True)
 
     def __del__(self) -> None:
         """Clean up temp file if not finalized."""
-        if self._temp_file:
-            try:
-                self._temp_file.close()
-            except Exception:  # noqa: BLE001 - finalizers must not raise
-                logger.warning("Could not close temporary JSON output %s", self._temp_path, exc_info=True)
-        if self._temp_path and os.path.exists(self._temp_path):
-            try:
-                os.unlink(self._temp_path)
-            except OSError:
-                logger.warning("Could not remove temporary JSON output %s", self._temp_path, exc_info=True)
+        if getattr(self, "_temp_stack", None) is not None:
+            self._abort_temp_file()
 
     @property
     def document_count(self) -> int:

@@ -7,6 +7,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from .._jsonutil import write_json
 from ..models.document import DocumentRecord
 from ..models.run import RunIdentity
 from ..output_contract import OUTPUT_CONTRACT_SCHEMA_VERSION, write_raw_contract_sidecars
@@ -170,7 +171,7 @@ class CorpusManifest:
                 "clean": sum(1 for label in trust_labels if label == "clean"),
                 "suspicious": sum(1 for label in trust_labels if label == "suspicious"),
             }
-        self._path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        write_json(self._path, payload)
         write_raw_contract_sidecars(
             self._base_dir,
             manifest_payload=payload,

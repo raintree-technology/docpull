@@ -15,6 +15,7 @@ from rich.console import Console
 from rich.markup import escape
 
 from . import export_formats as _export_formats
+from ._jsonutil import write_json, write_ndjson
 from .models.document import DocumentRecord
 from .pack_reader import LocalPack, PackReadError, load_pack, sanitize_metadata
 from .skill_export import _yaml_string, export_agent_skill
@@ -62,10 +63,7 @@ class JsonlExporter:
     def export(self, pack: LocalPack, output: Path) -> ExportResult:
         output_path = output.resolve()
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        with output_path.open("w", encoding="utf-8") as fp:
-            for record in pack.documents:
-                fp.write(json.dumps(self._format_record(pack, record), ensure_ascii=False))
-                fp.write("\n")
+        write_ndjson(output_path, (self._format_record(pack, record) for record in pack.documents))
         return ExportResult(
             format=self.format_name,
             output_path=output_path,
@@ -253,10 +251,7 @@ class TableExporter:
                 writer.writerow({key: _table_cell(row.get(key)) for key in _TABLE_COLUMNS})
 
     def _write_warehouse_ndjson(self, pack: LocalPack, output_path: Path) -> None:
-        with output_path.open("w", encoding="utf-8") as fp:
-            for record in pack.documents:
-                fp.write(json.dumps(_warehouse_record(pack, record), ensure_ascii=False))
-                fp.write("\n")
+        write_ndjson(output_path, (_warehouse_record(pack, record) for record in pack.documents))
 
     def _write_parquet(self, pack: LocalPack, output_path: Path) -> None:
         try:
@@ -290,10 +285,7 @@ class DownstreamJsonExporter:
             payload = _crewai_payload(pack)
         else:
             raise ExportError(f"Unsupported downstream JSON export format: {self.format_name}")
-        output_path.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-            encoding="utf-8",
-        )
+        write_json(output_path, payload, sort_keys=True)
         return ExportResult(
             format=self.format_name,
             output_path=output_path,

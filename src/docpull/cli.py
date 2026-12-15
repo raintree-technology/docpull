@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import json
 import sys
 import tempfile
 from collections.abc import Callable
@@ -24,6 +23,7 @@ if "--doctor" in sys.argv:
     sys.exit(run_doctor(output_dir=output_dir))
 
 from . import __version__
+from ._jsonutil import read_json
 from .surface import PRUNED_CLI_COMMANDS, format_cli_subcommands
 
 if TYPE_CHECKING:
@@ -128,8 +128,8 @@ def _output_dir_has_records(output_dir: Path) -> bool:
     """Return whether an output directory contains at least one readable record."""
     manifest_path = output_dir / "corpus.manifest.json"
     try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        manifest = read_json(manifest_path, error=ValueError, required=False)
+    except (OSError, ValueError):
         manifest = None
     if isinstance(manifest, dict):
         for key in ("record_count", "document_count", "chunk_count"):

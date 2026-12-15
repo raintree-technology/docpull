@@ -56,7 +56,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import ipaddress
-import json
 import logging
 import os
 import sys
@@ -65,6 +64,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 from .. import __version__
+from .._jsonutil import read_json
 from ..accounting import (
     RunAccounting,
     blocked_action,
@@ -1049,8 +1049,8 @@ async def _dispatch_project_tool(name: str, arguments: dict[str, Any]) -> ToolRe
 
 def _read_accounting_payload(path: Path) -> dict[str, Any] | None:
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        payload = read_json(path, error=ValueError, required=False)
+    except (OSError, ValueError):
         return None
     if not isinstance(payload, dict):
         return None

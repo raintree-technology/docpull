@@ -6,13 +6,13 @@ import hashlib
 import json
 import logging
 import os
-import tempfile
 import time
 from datetime import timedelta
 from pathlib import Path
 from typing import Any, TypedDict
 
 from .._fileutil import file_lock
+from .._jsonutil import write_json
 from ..time_utils import parse_persisted_datetime, utc_now, utc_now_iso
 from .frontier import FrontierStore
 
@@ -184,27 +184,6 @@ class CacheManager:
 
         return {}
 
-    def _write_json(self, path: Path, data: object) -> None:
-        """Atomically write JSON data to a cache file."""
-        temp_path: Path | None = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                "w",
-                encoding="utf-8",
-                dir=self.cache_dir,
-                prefix=f".{path.name}.",
-                suffix=".tmp",
-                delete=False,
-            ) as f:
-                temp_path = Path(f.name)
-                json.dump(data, f, indent=2, ensure_ascii=False)
-                f.write("\n")
-            temp_path.replace(path)
-        except Exception:
-            if temp_path is not None:
-                temp_path.unlink(missing_ok=True)
-            raise
-
     def _save_manifest(self) -> None:
         """Merge this process's manifest deltas into the on-disk manifest.
 
@@ -219,7 +198,7 @@ class CacheManager:
             entry = self.manifest.get(url)
             if entry is not None:
                 merged[url] = entry
-        self._write_json(self.manifest_file, merged)
+        write_json(self.manifest_file, merged)
         self.manifest = merged
         self._touched.clear()
         self._removed.clear()
@@ -263,7 +242,7 @@ class CacheManager:
                 merged.failed_urls.add(url)
         if self._last_run_set:
             merged.last_run = self._state.last_run
-        self._write_json(self.state_file, merged.to_cache_state())
+        write_json(self.state_file, merged.to_cache_state())
         self._state = merged
         self._state_ops.clear()
         self._last_run_set = False
@@ -519,7 +498,7 @@ class CacheManager:
         self.frontier.save()
         # Write errors propagate: a silently missing resume snapshot would
         # make --resume restart from scratch without telling anyone.
-        self._write_json(self.discovered_urls_file, data)
+        write_json(self.discovered_urls_file, data)
         logger.info(f"Saved {len(urls)} discovered URLs for resume capability")
 
     def load_discovered_urls(

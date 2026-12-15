@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib
-import json
 import re
 import shutil
 from dataclasses import dataclass
@@ -12,6 +11,7 @@ from typing import Any
 
 import yaml
 
+from ._jsonutil import write_json
 from .time_utils import utc_now_iso
 
 REDACTION_SCHEMA_VERSION = 1
@@ -132,10 +132,7 @@ def redact_pack(
         "dropped_unreadable_files": dropped,
         "policy_path": str(policy_path) if policy_path else None,
     }
-    (output_root / "redaction.report.json").write_text(
-        json.dumps(report, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
+    write_json(output_root / "redaction.report.json", report, sort_keys=True, ensure_ascii=True)
     return report
 
 
