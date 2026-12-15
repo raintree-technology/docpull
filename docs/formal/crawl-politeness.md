@@ -1,11 +1,10 @@
-# Crawl, frontier and politeness: verified flow
+# Crawl, frontier and politeness
 
 Scope: discovery, frontier persistence and resume, robots, rate limits, redirects and
-download limits. Models: `tests/test_model_crawl_politeness.py`. Regression tests against the
-real code: `tests/test_crawl_regressions.py`.
+download limits. Regression tests against the real code: `tests/test_crawl_regressions.py`.
 
 Legend: green is **Fixed** in this change, red is **Bug found** and still open, plain is
-**Works** (checked by the model and by existing tests).
+**Works** (covered by existing tests).
 
 ```mermaid
 stateDiagram-v2
@@ -56,12 +55,3 @@ stateDiagram-v2
 | Redirected | Works | every hop is SSRF-validated, download-policy checked and capped at 10 |
 | RobotsBlocked | Fixed | redirect targets were never re-checked against robots.txt; the fetcher now passes its robots check to `AsyncHttpClient.redirect_allowed` |
 | Retrying | Works | attempts bounded by `max_retries + 1`, each with up to 10 redirects |
-
-## Model invariants
-
-| Model | States | Invariants |
-| --- | --- | --- |
-| Frontier, workers, crash, resume | 10,881 | no URL succeeds twice; page limit; depth limit; attempts at most 1 + crashes; completed crawl leaves nothing queued or in flight; every URL that reached disk is covered |
-| Redirect chain | 29 | private target never requested; robots-denied target never requested (caught on the pre-fix model); hops bounded |
-| Limiter | 105 | per-host concurrency; spacing at least the Crawl-delay |
-| Sitemap walk | 11 | each sitemap fetched at most once |

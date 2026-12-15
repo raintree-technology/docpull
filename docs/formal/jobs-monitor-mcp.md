@@ -1,7 +1,7 @@
 # Jobs, monitor, and agent servers
 
-User-visible flows, with what the model and tests found.
-Model: `tests/test_model_jobs_monitor.py`. Regression: `tests/test_monitor_fetch_failures.py`.
+User-visible flows, with what tests found.
+Regression tests against the real code: `tests/test_monitor_fetch_failures.py`.
 
 ## Job lifecycle (compat server: crawl, task runs, research)
 
@@ -24,9 +24,10 @@ stateDiagram-v2
     classDef works stroke:#393
 ```
 
-Checked: polls never go backward, terminal states never change, a cancelled job
-never reports success or gains pages, only completed jobs return a result.
-All hold (376 states; monitor model 996; render gate model 10). Jobs are in memory, so a restart loses them by design.
+Intended: polls never go backward, terminal states never change, a cancelled job
+never reports success or gains pages, only completed jobs return a result. No
+test checks these against the code yet. Jobs are in memory, so a restart loses
+them by design.
 
 ## Monitor run
 
