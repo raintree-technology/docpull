@@ -116,6 +116,6 @@ def read_pack_records(pack_dir: Path, *, error: type[Exception]) -> list[dict[st
         from .pack_reader import load_pack
 
         pack = load_pack(pack_dir)
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:
         raise error(f"Unable to load pack records from {pack_dir}: {err}") from err
     return [record.model_dump(mode="json", exclude_none=True) for record in pack.documents]

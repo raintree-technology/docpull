@@ -106,7 +106,7 @@ def _two_source_project(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Two sources whose fetched content differs per URL and per call."""
     fetcher = _install_fake_fetcher(monkeypatch, ["unused"])
 
-    async def run(self: Any) -> Any:  # noqa: ANN401
+    async def run(self: Any) -> Any:
         fetcher.calls += 1
         content = f"# T\ncontent {self.config.url} v{fetcher.calls}"
         directory = self.config.output.directory
@@ -148,7 +148,7 @@ def test_sync_that_loses_a_source_keeps_previous_lock(
     before = (tmp_path / ".docpull/context.lock.json").read_bytes()
     original = project_module._sync_source
 
-    async def flaky(**kwargs: Any) -> Any:  # noqa: ANN401
+    async def flaky(**kwargs: Any) -> Any:
         if urlparse(kwargs["source"].url).hostname == "b.example.com":
             raise OSError("network down")
         return await original(**kwargs)

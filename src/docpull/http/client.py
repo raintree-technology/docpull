@@ -359,7 +359,7 @@ class AsyncHttpClient:
         """Build the right connector for direct, native-proxy, or SOCKS proxy mode."""
         if self._socks_proxy_url is not None:
             try:
-                from aiohttp_socks import ProxyConnector  # type: ignore[import-not-found]
+                from aiohttp_socks import ProxyConnector
             except ImportError as err:
                 raise ImportError(
                     "SOCKS proxy support requires the optional 'aiohttp-socks' package. "

@@ -3210,7 +3210,7 @@ async def _discover_source_urls(
     async with _fetcher_class()(discover_config) as fetcher:
         try:
             urls = await fetcher.discover()
-        except Exception as err:  # noqa: BLE001
+        except Exception as err:
             raise ProjectError(f"Discovery failed for {source.name}: {err}") from err
         if getattr(getattr(fetcher, "_discoverer", None), "sitemap_unreadable", False):
             # A failed sitemap is not news that its pages were removed.
@@ -3585,7 +3585,7 @@ def load_project_config(root: Path) -> ProjectConfig:
     raw["sources"] = _coerce_sources(raw.get("sources", []))
     try:
         return ProjectConfig.model_validate(raw)
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:
         raise ProjectError(f"Invalid project config: {err}") from err
 
 

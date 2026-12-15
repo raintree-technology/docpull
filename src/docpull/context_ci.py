@@ -206,7 +206,7 @@ def run_context_ci(
 
         try:
             sync_payload = sync_project(root=Path(target["project_root"]))
-        except Exception as err:  # noqa: BLE001
+        except Exception as err:
             raise ContextCIError(f"Project sync failed: {err}") from err
         target = _resolve_target(Path(target["project_root"]))
 
@@ -322,7 +322,7 @@ def _resolve_target(path: Path | None) -> dict[str, Any]:
         from .project import find_project_root
 
         return _project_target(find_project_root(start))
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:
         raise ContextCIError(f"Could not resolve {start} as a DocPull project or context pack") from err
 
 

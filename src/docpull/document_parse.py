@@ -401,7 +401,7 @@ def parse_remote_document_bytes(
     with prepared as request:
         command = _remote_worker_command(request)
         # The worker command is constructed internally and never invokes a shell.
-        process = subprocess.Popen(  # noqa: S603  # nosec B603
+        process = subprocess.Popen(  # nosec B603
             command,
             env=_remote_worker_environment(),
             stdin=subprocess.DEVNULL,
@@ -846,7 +846,7 @@ def _parse_pypdf(path: Path) -> tuple[str, dict[str, Any]]:
         pages = list(reader.pages)
     except DocumentParseError:
         raise
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:
         raise DocumentParseError("Malformed or truncated PDF container.", code="malformed") from err
     if not pages:
         raise DocumentParseError("PDF contains no pages.", code="empty")
@@ -931,7 +931,7 @@ def _parse_pdfplumber(path: Path) -> tuple[str, dict[str, Any]]:
     table_count = 0
     try:
         pdf = module.open(str(path))
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:
         raise DocumentParseError("Malformed or truncated PDF container.", code="malformed") from err
     with pdf:
         if not pdf.pages:
@@ -1026,7 +1026,7 @@ def _parse_markitdown(path: Path) -> tuple[str, dict[str, Any]]:
     converter = converter_class()
     try:
         result = converter.convert(str(path))
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:
         raise DocumentParseError(f"MarkItDown failed to parse {path}: {err}") from err
 
     content = _first_string(
@@ -1061,7 +1061,7 @@ def _parse_unstructured(path: Path) -> tuple[str, dict[str, Any]]:
         raise DocumentParseError("Installed unstructured package does not expose partition().")
     try:
         elements = list(partition(filename=str(path)))
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:
         raise DocumentParseError(f"Unstructured failed to parse {path}: {err}") from err
 
     blocks = [str(element).strip() for element in elements if str(element).strip()]

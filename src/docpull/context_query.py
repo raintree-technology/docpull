@@ -90,7 +90,7 @@ def _token_counter(tokenizer: str) -> Callable[[str], int]:
         raise ContextQueryError("tokenizer 'tiktoken' needs `pip install 'docpull[tokens]'`") from err
     try:
         encoder = tiktoken.get_encoding(encoding or "cl100k_base")
-    except Exception as err:  # noqa: BLE001 - unknown encoding or missing cached BPE data
+    except Exception as err:
         raise ContextQueryError(
             f"Could not load tiktoken encoding {encoding or 'cl100k_base'}: {err}"
         ) from err

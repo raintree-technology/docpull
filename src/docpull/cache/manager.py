@@ -167,7 +167,7 @@ class CacheManager:
                     ):
                         value = raw_entry.get(key)
                         if isinstance(value, str):
-                            entry[key] = value  # type: ignore[literal-required]
+                            entry[key] = value
                     size = raw_entry.get("size")
                     if isinstance(size, int):
                         entry["size"] = size

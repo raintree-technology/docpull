@@ -615,13 +615,13 @@ def _validate_slack_webhook(url: str, *, flag: str = "--slack-webhook") -> None:
 
 
 def _post_json(url: str, body: dict[str, Any]) -> int:
-    request = urllib.request.Request(  # noqa: S310 - scheme validated as https above
+    request = urllib.request.Request(
         url,
         data=json.dumps(body).encode("utf-8"),
         headers={"Content-Type": "application/json"},
         method="POST",
     )
-    with urllib.request.urlopen(request, timeout=15) as response:  # noqa: S310
+    with urllib.request.urlopen(request, timeout=15) as response:
         return int(response.status)
 
 

@@ -60,7 +60,7 @@ def fastembed_embedder(model: str, cache_dir: Path) -> Embedder:
         raise VectorSearchError("Hybrid retrieval needs `pip install 'docpull[vectors]'`") from err
     try:
         engine = TextEmbedding(model_name=model, cache_dir=str(cache_dir))
-    except Exception as err:  # noqa: BLE001 - unknown model, offline without a cached copy, ...
+    except Exception as err:
         raise VectorSearchError(f"Could not load embedding model {model}: {err}") from err
     return lambda texts: [[float(x) for x in vector] for vector in engine.embed(texts, batch_size=_BATCH)]
 

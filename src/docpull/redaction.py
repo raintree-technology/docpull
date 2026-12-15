@@ -274,7 +274,7 @@ def _presidio_detector(policy: dict[str, Any]) -> dict[str, Any]:
             nlp_engine=_OfflinePresidioNlpEngine(nlp_engine_class, nlp_artifacts_class),
             supported_languages=[str(policy.get("language") or "en")],
         )
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:
         raise RedactionError(f"Could not initialize Presidio AnalyzerEngine: {err}") from err
     entities = policy.get("entities")
     if entities is not None and not isinstance(entities, list):
@@ -290,7 +290,7 @@ def _presidio_detector(policy: dict[str, Any]) -> dict[str, Any]:
 def _OfflinePresidioNlpEngine(nlp_engine_class: Any, nlp_artifacts_class: Any) -> Any:  # noqa: N802
     """Build a minimal Presidio NLP engine that never downloads language models."""
 
-    class OfflineNlpEngine(nlp_engine_class):  # type: ignore[misc, valid-type, no-any-unimported]
+    class OfflineNlpEngine(nlp_engine_class):  # type: ignore[no-any-unimported]
         def load(self) -> None:
             return None
 
@@ -339,7 +339,7 @@ def _presidio_matches(text: str, detector: dict[str, Any] | None) -> list[Redact
             language=detector["language"],
             entities=detector["entities"],
         )
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:
         raise RedactionError(f"Presidio analysis failed: {err}") from err
     matches: list[RedactionMatch] = []
     threshold = float(detector["score_threshold"])
