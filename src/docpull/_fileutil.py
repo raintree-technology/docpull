@@ -1,4 +1,4 @@
-"""Small filesystem helpers: atomic text writes and advisory file locks."""
+"""Small filesystem helpers: atomic writes and advisory file locks."""
 
 from __future__ import annotations
 
@@ -18,30 +18,34 @@ except ImportError:  # pragma: no cover - Windows
 
 try:  # Windows
     import msvcrt as _msvcrt
-except ImportError:
+except ImportError:  # not Windows
     _msvcrt = None  # type: ignore[assignment]
 
 
-def atomic_write_text(path: Path | str, text: str, *, encoding: str = "utf-8") -> None:
-    """Write ``text`` to ``path`` via a unique temp file in the same dir + ``os.replace``.
+@contextlib.contextmanager
+def atomic_open(path: Path | str, mode: str = "w", *, encoding: str = "utf-8") -> Iterator[IO[Any]]:
+    """Open a unique temp file next to ``path``; on clean exit fsync it and replace ``path``.
 
-    Each writer gets its own temp file, so concurrent writers never clobber
-    each other's half-written temp; the last ``os.replace`` wins atomically.
+    If the body raises, the temp file is removed and ``path`` keeps its old
+    content. Each writer gets its own temp file, so concurrent writers never
+    clobber each other's half-written temp; the last replace wins atomically.
     """
+    if mode not in ("w", "wb"):
+        raise ValueError(f"atomic_open supports 'w' and 'wb', not {mode!r}")
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp_name: str | None = None
     try:
         with tempfile.NamedTemporaryFile(
-            "w",
-            encoding=encoding,
+            mode,
+            encoding=None if mode == "wb" else encoding,
             dir=target.parent,
             prefix=f".{target.name}.",
             suffix=".tmp",
             delete=False,
         ) as handle:
             tmp_name = handle.name
-            handle.write(text)
+            yield handle
             handle.flush()
             os.fsync(handle.fileno())
         replace_keeping_mode(tmp_name, target)
@@ -50,6 +54,18 @@ def atomic_write_text(path: Path | str, text: str, *, encoding: str = "utf-8") -
             with contextlib.suppress(OSError):
                 os.unlink(tmp_name)
         raise
+
+
+def atomic_write_text(path: Path | str, text: str, *, encoding: str = "utf-8") -> None:
+    """Write ``text`` to ``path`` atomically (see :func:`atomic_open`)."""
+    with atomic_open(path, "w", encoding=encoding) as handle:
+        handle.write(text)
+
+
+def atomic_write_bytes(path: Path | str, data: bytes) -> None:
+    """Write ``data`` to ``path`` atomically (see :func:`atomic_open`)."""
+    with atomic_open(path, "wb") as handle:
+        handle.write(data)
 
 
 def replace_keeping_mode(temporary: Path | str, target: Path) -> None:
