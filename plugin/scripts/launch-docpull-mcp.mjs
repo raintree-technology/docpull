@@ -13,7 +13,7 @@ const child = spawn("docpull", ["mcp", ...toolset, ...args], {
 
 child.on("error", (error) => {
   if (error.code === "ENOENT" || error.code === "EACCES") {
-    console.error("pipx install 'docpull[mcp]==6.11.0'");
+    console.error("pipx install 'docpull[mcp]==6.12.0'");
     process.exitCode = 127;
     return;
   }
