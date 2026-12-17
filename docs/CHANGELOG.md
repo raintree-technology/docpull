@@ -22,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A page whose URL redirects on the same host no longer waits out `--rate-limit`
+  twice. The redirect hop keeps the first hop's slot, and `--not-modified-delay`
+  now also cuts short a request already waiting when a 304 arrives. A recrawl of
+  unchanged redirected pages, such as support.ramp.com, is no longer as slow as
+  a fresh crawl.
 - `pypi:` sources build again under `robots: respect`. Robots matching now honours
   wildcards, so PyPI's `Disallow: /pypi/*/json` applies; packs fall back to the
   allowed release feed and record which fields it cannot provide.

@@ -6,7 +6,7 @@ import asyncio
 import logging
 import time
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
@@ -54,6 +54,8 @@ class PerHostRateLimiter:
         # Per-host state
         self._semaphores: dict[str, asyncio.Semaphore] = {}
         self._last_request: dict[str, float] = {}
+        # Set when a host's clock moves back, so a request already waiting re-checks it.
+        self._clock_moved: dict[str, asyncio.Event] = {}
         self._lock = asyncio.Lock()
 
     def _get_host(self, url: str) -> str:
@@ -106,16 +108,27 @@ class PerHostRateLimiter:
         async with sem:
             # Enforce per-host delay
             async with self._lock:
-                now = time.monotonic()
-                last = self._last_request.get(host, 0.0)
-                wait_time = max(0.0, delay - (now - last))
-
-                if wait_time > 0:
-                    await asyncio.sleep(wait_time)
+                while True:
+                    last = self._last_request.get(host, 0.0)
+                    wait_time = delay - (time.monotonic() - last)
+                    if wait_time <= 0:
+                        break
+                    # shorten_next_delay may move the clock back while we wait.
+                    moved = self._clock_moved[host] = asyncio.Event()
+                    with suppress(TimeoutError):
+                        await asyncio.wait_for(moved.wait(), wait_time)
 
                 self._last_request[host] = time.monotonic()
 
             yield
+
+    def restart_clock(self, url: str) -> None:
+        """Count a request sent now without waiting, such as a redirect hop.
+
+        The caller already holds a slot from :meth:`limit` for this host; the
+        next request is spaced from this one.
+        """
+        self._last_request[self._get_host(url)] = time.monotonic()
 
     def shorten_next_delay(self, url: str, delay: float) -> None:
         """Let the next request to this host wait ``delay`` instead of the full delay.
@@ -127,6 +140,9 @@ class PerHostRateLimiter:
         if host in self.host_configs or host not in self._last_request:
             return
         self._last_request[host] -= max(0.0, self.default_delay - delay)
+        moved = self._clock_moved.get(host)
+        if moved is not None:
+            moved.set()
 
     def update_host_config(
         self,

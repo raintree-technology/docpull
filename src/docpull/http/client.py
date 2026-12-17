@@ -9,6 +9,7 @@ import re
 import secrets
 import socket
 from collections.abc import Callable
+from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from types import TracebackType
 from typing import cast
@@ -84,6 +85,38 @@ class _ValidatedResolver(AbstractResolver):
     async def close(self) -> None:
         """The resolver does not hold external resources."""
         return None
+
+
+class _HostSlot:
+    """One host rate-limit slot, held across same-host redirect hops.
+
+    A same-host redirect is the rest of one page fetch: it keeps the slot the
+    first hop waited for instead of queueing for a new one and waiting out the
+    host delay again. The limiter's clock restarts at each hop, so the next
+    request is still spaced from the last one sent. A hop to another host
+    releases the slot and waits for that host like any first request.
+    """
+
+    def __init__(self, limiter: PerHostRateLimiter) -> None:
+        self._limiter = limiter
+        self._host: str | None = None
+        self._stack = AsyncExitStack()
+
+    async def enter(self, url: str) -> None:
+        host = urlparse(url).netloc.lower()
+        if host == self._host:
+            restart_clock = getattr(self._limiter, "restart_clock", None)
+            if restart_clock is not None:
+                restart_clock(url)
+            return
+        await self.release()
+        await self._stack.enter_async_context(self._limiter.limit(url))
+        self._host = host
+
+    async def release(self) -> None:
+        self._host = None
+        await self._stack.aclose()
+        self._stack = AsyncExitStack()
 
 
 class AsyncHttpClient:
@@ -527,116 +560,123 @@ class AsyncHttpClient:
                 current_url = url
                 current_headers = self._headers_for_url(dict(request_headers), current_url)
                 redirect_count = 0
+                slot = _HostSlot(self._rate_limiter)
+                try:
+                    while True:
+                        self._download_policy.validate_request_url(current_url)
+                        self._validate_url(current_url)
 
-                while True:
-                    self._download_policy.validate_request_url(current_url)
-                    self._validate_url(current_url)
+                        await slot.enter(current_url)
+                        async with (
+                            self._session.get(
+                                current_url,
+                                timeout=aiohttp.ClientTimeout(total=timeout),
+                                headers=current_headers,
+                                proxy=self._request_proxy,
+                                allow_redirects=False,
+                            ) as response,
+                        ):
+                            redirect = self._next_redirect(
+                                response, current_url, current_headers, redirect_count, url
+                            )
+                            if redirect is not None:
+                                current_url, current_headers, redirect_count = redirect
+                                continue
 
-                    async with (
-                        self._rate_limiter.limit(current_url),
-                        self._session.get(
-                            current_url,
-                            timeout=aiohttp.ClientTimeout(total=timeout),
-                            headers=current_headers,
-                            proxy=self._request_proxy,
-                            allow_redirects=False,
-                        ) as response,
-                    ):
-                        redirect = self._next_redirect(
-                            response, current_url, current_headers, redirect_count, url
-                        )
-                        if redirect is not None:
-                            current_url, current_headers, redirect_count = redirect
-                            continue
+                            content_type = response.headers.get("Content-Type", "")
+                            response_headers = dict(response.headers)
 
-                        content_type = response.headers.get("Content-Type", "")
-                        response_headers = dict(response.headers)
-
-                        if response.status in self.RETRYABLE_STATUS_CODES:
-                            if response.status == 429 and isinstance(self._rate_limiter, AdaptiveRateLimiter):
-                                retry_after = response.headers.get("Retry-After")
-                                retry_seconds = (
-                                    int(retry_after) if retry_after and retry_after.isdigit() else None
-                                )
-                                await self._rate_limiter.record_rate_limit(current_url, retry_seconds)
-
-                            if attempt < self._max_retries:
-                                delay = self._calculate_retry_delay(attempt)
-                                if self._log_retry_warnings:
-                                    logger.warning(
-                                        "Got %s for %s, retrying in %.1fs (attempt %s/%s)",
-                                        response.status,
-                                        self._url_for_log(current_url),
-                                        delay,
-                                        attempt + 1,
-                                        self._max_retries + 1,
+                            if response.status in self.RETRYABLE_STATUS_CODES:
+                                if response.status == 429 and isinstance(
+                                    self._rate_limiter, AdaptiveRateLimiter
+                                ):
+                                    retry_after = response.headers.get("Retry-After")
+                                    retry_seconds = (
+                                        int(retry_after) if retry_after and retry_after.isdigit() else None
                                     )
-                                await asyncio.sleep(delay)
-                                break
-                            response.raise_for_status()
+                                    await self._rate_limiter.record_rate_limit(current_url, retry_seconds)
 
-                        if response.status == 304 and self._not_modified_delay is not None:
-                            shorten = getattr(self._rate_limiter, "shorten_next_delay", None)
-                            if shorten is not None:
-                                shorten(current_url, self._not_modified_delay)
+                                if attempt < self._max_retries:
+                                    delay = self._calculate_retry_delay(attempt)
+                                    if self._log_retry_warnings:
+                                        logger.warning(
+                                            "Got %s for %s, retrying in %.1fs (attempt %s/%s)",
+                                            response.status,
+                                            self._url_for_log(current_url),
+                                            delay,
+                                            attempt + 1,
+                                            self._max_retries + 1,
+                                        )
+                                    await asyncio.sleep(delay)
+                                    break
+                                response.raise_for_status()
 
-                        if response.status == 304 or 400 <= response.status < 500:
+                            if response.status == 304 and self._not_modified_delay is not None:
+                                shorten = getattr(self._rate_limiter, "shorten_next_delay", None)
+                                if shorten is not None:
+                                    shorten(current_url, self._not_modified_delay)
+
+                            if response.status == 304 or 400 <= response.status < 500:
+                                return HttpResponse(
+                                    status_code=response.status,
+                                    content=b"",
+                                    content_type=content_type,
+                                    headers=response_headers,
+                                    url=str(response.url),
+                                )
+
+                            self._download_policy.validate_response_headers(
+                                current_url,
+                                status_code=response.status,
+                                headers=response_headers,
+                                content_type=content_type,
+                            )
+
+                            content_length = response.headers.get("Content-Length")
+                            if content_length:
+                                try:
+                                    parsed_content_length = int(content_length)
+                                except ValueError as err:
+                                    raise ValueError(
+                                        f"Invalid Content-Length header: {content_length}"
+                                    ) from err
+                                if parsed_content_length > size_cap:
+                                    raise ValueError(f"Content too large: {content_length} bytes")
+
+                            content_parts: list[bytes] = []
+                            bytes_downloaded = 0
+                            body_prefix = bytearray()
+                            async for chunk in response.content.iter_chunked(8192):
+                                if not chunk:
+                                    continue
+
+                                if len(body_prefix) < self._download_policy.max_sniff_bytes:
+                                    remaining = self._download_policy.max_sniff_bytes - len(body_prefix)
+                                    body_prefix.extend(chunk[:remaining])
+                                    self._download_policy.validate_body_prefix(
+                                        current_url,
+                                        bytes(body_prefix),
+                                    )
+
+                                bytes_downloaded += len(chunk)
+                                if bytes_downloaded > size_cap:
+                                    raise ValueError(f"Content size limit exceeded: >{size_cap} bytes")
+                                content_parts.append(chunk)
+
+                            content = b"".join(content_parts)
+
+                            if isinstance(self._rate_limiter, AdaptiveRateLimiter):
+                                await self._rate_limiter.record_success(current_url)
+
                             return HttpResponse(
                                 status_code=response.status,
-                                content=b"",
+                                content=content,
                                 content_type=content_type,
                                 headers=response_headers,
                                 url=str(response.url),
                             )
-
-                        self._download_policy.validate_response_headers(
-                            current_url,
-                            status_code=response.status,
-                            headers=response_headers,
-                            content_type=content_type,
-                        )
-
-                        content_length = response.headers.get("Content-Length")
-                        if content_length:
-                            try:
-                                parsed_content_length = int(content_length)
-                            except ValueError as err:
-                                raise ValueError(f"Invalid Content-Length header: {content_length}") from err
-                            if parsed_content_length > size_cap:
-                                raise ValueError(f"Content too large: {content_length} bytes")
-
-                        content_parts: list[bytes] = []
-                        bytes_downloaded = 0
-                        body_prefix = bytearray()
-                        async for chunk in response.content.iter_chunked(8192):
-                            if not chunk:
-                                continue
-
-                            if len(body_prefix) < self._download_policy.max_sniff_bytes:
-                                remaining = self._download_policy.max_sniff_bytes - len(body_prefix)
-                                body_prefix.extend(chunk[:remaining])
-                                self._download_policy.validate_body_prefix(
-                                    current_url,
-                                    bytes(body_prefix),
-                                )
-
-                            bytes_downloaded += len(chunk)
-                            if bytes_downloaded > size_cap:
-                                raise ValueError(f"Content size limit exceeded: >{size_cap} bytes")
-                            content_parts.append(chunk)
-
-                        content = b"".join(content_parts)
-
-                        if isinstance(self._rate_limiter, AdaptiveRateLimiter):
-                            await self._rate_limiter.record_success(current_url)
-
-                        return HttpResponse(
-                            status_code=response.status,
-                            content=content,
-                            content_type=content_type,
-                            headers=response_headers,
-                            url=str(response.url),
-                        )
+                finally:
+                    await slot.release()
 
             except self.RETRYABLE_EXCEPTIONS as e:
                 last_error = e
@@ -697,39 +737,44 @@ class AsyncHttpClient:
         current_url = url
         current_headers = self._headers_for_url(dict(request_headers), current_url)
         redirect_count = 0
+        slot = _HostSlot(self._rate_limiter)
+        try:
+            while True:
+                self._download_policy.validate_request_url(current_url)
+                self._validate_url(current_url)
 
-        while True:
-            self._download_policy.validate_request_url(current_url)
-            self._validate_url(current_url)
+                await slot.enter(current_url)
+                async with (
+                    self._session.head(
+                        current_url,
+                        timeout=aiohttp.ClientTimeout(total=timeout),
+                        headers=current_headers if current_headers else None,
+                        proxy=self._request_proxy,
+                        allow_redirects=False,
+                    ) as response,
+                ):
+                    redirect = self._next_redirect(
+                        response, current_url, current_headers, redirect_count, url
+                    )
+                    if redirect is not None:
+                        current_url, current_headers, redirect_count = redirect
+                        continue
 
-            async with (
-                self._rate_limiter.limit(current_url),
-                self._session.head(
-                    current_url,
-                    timeout=aiohttp.ClientTimeout(total=timeout),
-                    headers=current_headers if current_headers else None,
-                    proxy=self._request_proxy,
-                    allow_redirects=False,
-                ) as response,
-            ):
-                redirect = self._next_redirect(response, current_url, current_headers, redirect_count, url)
-                if redirect is not None:
-                    current_url, current_headers, redirect_count = redirect
-                    continue
+                    response_headers = dict(response.headers)
+                    content_type = response.headers.get("Content-Type", "")
+                    self._download_policy.validate_response_headers(
+                        current_url,
+                        status_code=response.status,
+                        headers=response_headers,
+                        content_type=content_type,
+                    )
 
-                response_headers = dict(response.headers)
-                content_type = response.headers.get("Content-Type", "")
-                self._download_policy.validate_response_headers(
-                    current_url,
-                    status_code=response.status,
-                    headers=response_headers,
-                    content_type=content_type,
-                )
-
-                return HttpResponse(
-                    status_code=response.status,
-                    content=b"",
-                    content_type=content_type,
-                    headers=response_headers,
-                    url=str(response.url),
-                )
+                    return HttpResponse(
+                        status_code=response.status,
+                        content=b"",
+                        content_type=content_type,
+                        headers=response_headers,
+                        url=str(response.url),
+                    )
+        finally:
+            await slot.release()
