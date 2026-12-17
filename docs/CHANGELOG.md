@@ -7,101 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-
-- `tests/test_sync_properties.py` replaces the hand-written models in
-  `tests/test_model_*.py`. It drives the real sync, remove, add, export and
-  frozen install code in random order and checks the lock contract after each
-  step. The old models never imported `docpull`.
-
-### Security
-
-- Lock soupsieve 4.1.4 in `uv.lock` and `bench/uv.lock` to clear two soupsieve
-  advisories. Every patched soupsieve release requires Python 3.11.5 or newer,
-  so `requires-python` is now `>=3.11.5`.
-
-### Fixed
-
-- A page whose URL redirects on the same host no longer waits out `--rate-limit`
-  twice. The redirect hop keeps the first hop's slot, and `--not-modified-delay`
-  now also cuts short a request already waiting when a 304 arrives. A recrawl of
-  unchanged redirected pages, such as support.ramp.com, is no longer as slow as
-  a fresh crawl.
-- `pypi:` sources build again under `robots: respect`. Robots matching now honours
-  wildcards, so PyPI's `Disallow: /pypi/*/json` applies; packs fall back to the
-  allowed release feed and record which fields it cannot provide.
-- A sync that loses locked pages no longer moves the lock or reports success. A
-  site that refuses every page fails, and lost typed-source pages are reported.
-- A sitemap outage no longer removes pages from `docpull.yaml`.
-- `update` and `remove` refuse to run when the locked run is missing, instead of
-  dropping the other sources.
-- `diff`, `watch` and `gc --keep` ignore failed runs. `watch` exits 1 when its
-  sync fails, and its `diff` and `export` fields are then null.
-- The CI policy, claims and needs gates check the locked run, not the latest one.
-- JSON and NDJSON files keep every page after `--resume` or a repeat cached
-  crawl. These formats now refetch every page.
-- `documents.db` files from 5.5.1 or earlier are converted on the next write, so
-  updated pages are saved.
-- MCP source edits refuse a malformed `sources.yaml` instead of erasing it.
-- Overlapping commands no longer lose sources from `docpull.yaml`.
-- The paid budget covers the whole project run, not each source.
-- `gc` refuses a holds file with the wrong shape, and a hold fails if `gc` has
-  already deleted the run.
-- A locked page that starts answering 401, 403 or another 4xx keeps its place in
-  the lock and makes the sync `partial`. 404 and 410 still remove a page.
-- Pages with U+2028, U+2029 or U+0085 in a title or code block no longer break
-  syncs and packs.
-- Renaming a source or swapping two URLs in `docpull.yaml` no longer crashes
-  `status`, `sync`, `diff` and `history`.
-- `export` after `add` no longer locks a source that was never synced.
-- `install` without a lock pins the newest run that has every source, and
-  refuses when there is none.
-- `update` refuses, and `status` says `drifted`, when the locked run has no pages
-  for a source.
-- SQLite output replaces a changed page instead of keeping its old versions.
-- `docpull monitor` sends an alert again when Slack or the webhook refused it.
-- `docpull monitor` and `docpull refresh` no longer report unchanged pages as
-  changed. Pages from packs without front matter are refreshed without it.
-- `docpull monitor hooks` also alerts on failed or partial refetches, citations
-  it could not check, and unexpected errors.
-- `export` and `install` no longer undo a sync that finishes meanwhile.
-- `docpull monitor hooks` handles a redelivered event once, and alerts only on
-  citations that the event damaged.
-- An MCP refresh during an outage keeps the docs it already had.
-- `accounting.json` and `run.json` report paid requests and their estimated cost.
-- `docpull ci` fails when pages changed after `pack.score.json` or
-  `pack.audit.json` was written, even if the record count is the same.
-- `gc` no longer leaves index rows for deleted runs when it is interrupted, and
-  clears rows left by earlier versions.
-- A sync or `remove` that fails leaves `docpull.yaml` matching the lock, so
-  `install` still works and `remove` can be run again.
-- `docpull add name@version` can be run again after its sync failed.
-- `docpull add a b` adds neither source when one of them is refused.
-- A failed `release` no longer uses up its tag.
-- Overlapping runs of one monitor alert once, and a pause during a run stays.
-- `docpull monitor init` on an existing monitor keeps its pause and baseline.
-- The cron snippet of a monitor without a schedule is valid, and hourly.
-- Runs whose `claims.jsonl` is empty are extracted again.
-- `--resume` ignores URL lists saved by DocPull 4.0 and earlier, which did not
-  record the crawl's filters.
-- Pages fetched in parallel through a paid backend stay inside the budget. A
-  failed call now counts as spent unless the vendor refused it or was unreachable.
-- `install --frozen` no longer repeats rows in the index's `errors` table or
-  resets a run's change counts.
-- `install --frozen` works after `diff`, `review` or `ci` wrote reports into the
-  locked run.
-- Rewriting `docpull.yaml`, the lock and other files keeps their permissions.
-- `docpull hub publish` refuses to replace another repo's summary, and stops when
-  the locked run is missing.
-- Overlapping MCP `add_source` and `remove_source` calls both take effect.
-- MCP docs come back after a refresh that was killed while swapping them in.
-- The compat job routes answer 409 when an idempotency key is reused with another
-  body.
-- A compat crawl that fetched no page is `failed`, and lost pages are listed under
-  `errors`.
-- `docpull monitor list` shows monitors whose config cannot be read.
-- A `--skill` export that cannot be written makes the command fail.
-- The index's `errors` table records the reason and status code.
+## [6.12.0] - 2026-12-16
 
 ### Added
 
@@ -189,7 +95,99 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Claude Code and Codex plugins start the MCP server with the `core` and
   `project` toolsets; `DOCPULL_MCP_TOOLSET` overrides.
 
+### Changed
+
+- `tests/test_sync_properties.py` replaces the hand-written models in
+  `tests/test_model_*.py`. It drives the real sync, remove, add, export and
+  frozen install code in random order and checks the lock contract after each
+  step. The old models never imported `docpull`.
+
+- `docpull impact` checks the facts a changed passage states: a rewording whose
+  claims are unchanged is `reworded` instead of `stale`, and a changed claim
+  value is `contradicted`. `--no-values` keeps the old behavior.
+
 ### Fixed
+
+- A page whose URL redirects on the same host no longer waits out `--rate-limit`
+  twice. The redirect hop keeps the first hop's slot, and `--not-modified-delay`
+  now also cuts short a request already waiting when a 304 arrives. A recrawl of
+  unchanged redirected pages, such as support.ramp.com, is no longer as slow as
+  a fresh crawl.
+- `pypi:` sources build again under `robots: respect`. Robots matching now honours
+  wildcards, so PyPI's `Disallow: /pypi/*/json` applies; packs fall back to the
+  allowed release feed and record which fields it cannot provide.
+- A sync that loses locked pages no longer moves the lock or reports success. A
+  site that refuses every page fails, and lost typed-source pages are reported.
+- A sitemap outage no longer removes pages from `docpull.yaml`.
+- `update` and `remove` refuse to run when the locked run is missing, instead of
+  dropping the other sources.
+- `diff`, `watch` and `gc --keep` ignore failed runs. `watch` exits 1 when its
+  sync fails, and its `diff` and `export` fields are then null.
+- The CI policy, claims and needs gates check the locked run, not the latest one.
+- JSON and NDJSON files keep every page after `--resume` or a repeat cached
+  crawl. These formats now refetch every page.
+- `documents.db` files from 5.5.1 or earlier are converted on the next write, so
+  updated pages are saved.
+- MCP source edits refuse a malformed `sources.yaml` instead of erasing it.
+- Overlapping commands no longer lose sources from `docpull.yaml`.
+- The paid budget covers the whole project run, not each source.
+- `gc` refuses a holds file with the wrong shape, and a hold fails if `gc` has
+  already deleted the run.
+- A locked page that starts answering 401, 403 or another 4xx keeps its place in
+  the lock and makes the sync `partial`. 404 and 410 still remove a page.
+- Pages with U+2028, U+2029 or U+0085 in a title or code block no longer break
+  syncs and packs.
+- Renaming a source or swapping two URLs in `docpull.yaml` no longer crashes
+  `status`, `sync`, `diff` and `history`.
+- `export` after `add` no longer locks a source that was never synced.
+- `install` without a lock pins the newest run that has every source, and
+  refuses when there is none.
+- `update` refuses, and `status` says `drifted`, when the locked run has no pages
+  for a source.
+- SQLite output replaces a changed page instead of keeping its old versions.
+- `docpull monitor` sends an alert again when Slack or the webhook refused it.
+- `docpull monitor` and `docpull refresh` no longer report unchanged pages as
+  changed. Pages from packs without front matter are refreshed without it.
+- `docpull monitor hooks` also alerts on failed or partial refetches, citations
+  it could not check, and unexpected errors.
+- `export` and `install` no longer undo a sync that finishes meanwhile.
+- `docpull monitor hooks` handles a redelivered event once, and alerts only on
+  citations that the event damaged.
+- An MCP refresh during an outage keeps the docs it already had.
+- `accounting.json` and `run.json` report paid requests and their estimated cost.
+- `docpull ci` fails when pages changed after `pack.score.json` or
+  `pack.audit.json` was written, even if the record count is the same.
+- `gc` no longer leaves index rows for deleted runs when it is interrupted, and
+  clears rows left by earlier versions.
+- A sync or `remove` that fails leaves `docpull.yaml` matching the lock, so
+  `install` still works and `remove` can be run again.
+- `docpull add name@version` can be run again after its sync failed.
+- `docpull add a b` adds neither source when one of them is refused.
+- A failed `release` no longer uses up its tag.
+- Overlapping runs of one monitor alert once, and a pause during a run stays.
+- `docpull monitor init` on an existing monitor keeps its pause and baseline.
+- The cron snippet of a monitor without a schedule is valid, and hourly.
+- Runs whose `claims.jsonl` is empty are extracted again.
+- `--resume` ignores URL lists saved by DocPull 4.0 and earlier, which did not
+  record the crawl's filters.
+- Pages fetched in parallel through a paid backend stay inside the budget. A
+  failed call now counts as spent unless the vendor refused it or was unreachable.
+- `install --frozen` no longer repeats rows in the index's `errors` table or
+  resets a run's change counts.
+- `install --frozen` works after `diff`, `review` or `ci` wrote reports into the
+  locked run.
+- Rewriting `docpull.yaml`, the lock and other files keeps their permissions.
+- `docpull hub publish` refuses to replace another repo's summary, and stops when
+  the locked run is missing.
+- Overlapping MCP `add_source` and `remove_source` calls both take effect.
+- MCP docs come back after a refresh that was killed while swapping them in.
+- The compat job routes answer 409 when an idempotency key is reused with another
+  body.
+- A compat crawl that fetched no page is `failed`, and lost pages are listed under
+  `errors`.
+- `docpull monitor list` shows monitors whose config cannot be read.
+- A `--skill` export that cannot be written makes the command fail.
+- The index's `errors` table records the reason and status code.
 
 - robots.txt rules are matched per RFC 9309. The standard library parser read
   `*` and `$` literally, so `Allow: /*.json$` never matched and
@@ -203,11 +201,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Record metadata: `metadata.record` with `kind`, `publisher`, `author` and
   `first_party`, each with the rule that set it. `first_party` per source.
 
-### Changed
+### Security
 
-- `docpull impact` checks the facts a changed passage states: a rewording whose
-  claims are unchanged is `reworded` instead of `stale`, and a changed claim
-  value is `contradicted`. `--no-values` keeps the old behavior.
+- Lock soupsieve 4.1.4 in `uv.lock` and `bench/uv.lock` to clear two soupsieve
+  advisories. Every patched soupsieve release requires Python 3.11.5 or newer,
+  so `requires-python` is now `>=3.11.5`.
 
 ## [6.11.0] - 2026-11-30
 
