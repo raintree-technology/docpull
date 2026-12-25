@@ -107,7 +107,7 @@ permissions:
   pull-requests: write
 steps:
   - uses: actions/checkout@v4
-  - uses: raintree-technology/docpull@v6.11.0
+  - uses: raintree-technology/docpull@v6.12.0
     with:
       args: --citations evidence/answers.json
 ```

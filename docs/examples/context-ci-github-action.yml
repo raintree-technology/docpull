@@ -17,6 +17,6 @@ jobs:
       # Project mode: validates docpull.yaml, .docpull/context.lock.json, the
       # latest run, and any saved citations under ci.citations. Posts one sticky
       # PR comment ("3 cited claims changed upstream") and fails on a hard gate.
-      - uses: raintree-technology/docpull@v6.11.0
+      - uses: raintree-technology/docpull@v6.12.0
         with:
           args: --prepare

@@ -21,8 +21,8 @@ for the boundary between the plugin's MCP tools and the broader CLI/SDK.
 The plugin wraps the `docpull` CLI. Install the MCP extra first:
 
 ```bash
-pipx install 'docpull[mcp]==6.11.0'
-docpull --version                   # should print 6.11.0 or newer
+pipx install 'docpull[mcp]==6.12.0'
+docpull --version                   # should print 6.12.0 or newer
 docpull mcp --help
 ```
 

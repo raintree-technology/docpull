@@ -1,6 +1,6 @@
 {
   "name": "docpull",
-  "version": "6.11.0",
+  "version": "6.12.0",
   "description": "Web context for Claude Code: fetch any public web source (sites, pricing and product pages, changelogs, packages, repos, papers), lock it, and query cited passages through MCP. Local, browser-free, no API keys.",
   "author": {
     "name": "Raintree Technology",

@@ -78,7 +78,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: raintree-technology/docpull@v6.11.0
+      - uses: raintree-technology/docpull@v6.12.0
         with:
           args: --prepare --citations evidence/answers.json
 ```
@@ -90,7 +90,7 @@ values, then any other failed or warning gates.
 | Input | Default | Meaning |
 | --- | --- | --- |
 | `path` | `.` | Project root or pack directory. |
-| `docpull-version` | `6.11.0` | PyPI version to install. |
+| `docpull-version` | `6.12.0` | PyPI version to install. |
 | `extras` | empty | Extras such as `vectors` for `--citation-semantic`. |
 | `sync` | `false` | Refetch sources first (`docpull ci --sync`). |
 | `args` | empty | Extra `docpull ci` arguments. |

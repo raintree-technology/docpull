@@ -14,7 +14,7 @@ inputs:
     default: .
   docpull-version:
     description: DocPull version to install from PyPI.
-    default: "6.11.0"
+    default: "6.12.0"
   extras:
     description: Optional extras, for example `vectors` for semantic citation checks.
     default: ""
