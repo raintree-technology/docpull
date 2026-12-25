@@ -22,6 +22,8 @@ context later.
 [![PyPI version](https://img.shields.io/pypi/v/docpull.svg?label=package)](https://pypi.org/project/docpull/)
 [![License: MIT](https://img.shields.io/github/license/raintree-technology/docpull)](LICENSE)
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-raintree-technology-docpull-c2b4d54a/badge.svg)](https://www.tensorblock.co/mcp/servers/github-raintree-technology-docpull-c2b4d54a)
+
 <!-- mcp-name: io.github.raintree-technology/docpull -->
 
 ## Install and sync your first source
