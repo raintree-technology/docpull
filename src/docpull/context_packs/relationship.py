@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 from pathlib import Path
 from typing import Any, Literal, cast
 from urllib.parse import urlparse
 
+from .._jsonutil import iter_ndjson
 from ..contracts import (
     CoverageResult,
     RelationshipCandidate,
@@ -378,15 +378,7 @@ def _pages_from_path(path: Path) -> list[PageSnapshot]:
     if not records_path.exists() or not records_path.is_file():
         return []
     pages: list[PageSnapshot] = []
-    for line in records_path.read_text(encoding="utf-8").split("\n"):
-        if not line.strip():
-            continue
-        try:
-            record = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(record, dict):
-            continue
+    for record in iter_ndjson(records_path, lenient=True):
         content = str(record.get("content") or "")
         url = str(record.get("url") or "")
         if not content or not url:

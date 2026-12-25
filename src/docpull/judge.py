@@ -31,10 +31,12 @@ import os
 import sys
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
+
+from ._jsonutil import read_ndjson
 
 JUDGE_SCHEMA_VERSION = 1
 QA_JUDGE_SCHEMA_VERSION = 1
@@ -147,7 +149,8 @@ def judge_pack(
     if not documents_path.exists():
         return _skipped("documents.ndjson missing", model=model)
 
-    docs = list(_read_documents(documents_path))
+    # Lenient: a corrupt line costs one sampled document, not the whole grade.
+    docs = read_ndjson(documents_path, lenient=True)
     if not docs:
         return _skipped("pack has zero documents", model=model)
 
@@ -340,18 +343,6 @@ def _clip(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
     return text[:limit] + " …"
-
-
-def _read_documents(path: Path) -> Iterable[dict[str, Any]]:
-    with path.open() as fh:
-        for line in fh:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                yield json.loads(line)
-            except json.JSONDecodeError:
-                continue
 
 
 def _format_documents(docs: list[dict[str, Any]]) -> str:

@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from ._fileutil import file_lock
+from ._jsonutil import read_ndjson
 from .frozen import FrozenArtifactError, _digest, stage_run_artifact
 from .headings import heading_index
 from .pack_tools import _search_score, _term_count
@@ -26,7 +27,6 @@ from .project import (
     _context_lock_hash,
     _read_context_lock,
     _read_json,
-    _read_jsonl,
     _safe_run_id,
     _validate_context_lock,
     find_project_root,
@@ -90,7 +90,7 @@ def _token_counter(tokenizer: str) -> Callable[[str], int]:
         raise ContextQueryError("tokenizer 'tiktoken' needs `pip install 'docpull[tokens]'`") from err
     try:
         encoder = tiktoken.get_encoding(encoding or "cl100k_base")
-    except Exception as err:  # noqa: BLE001 - unknown encoding or missing cached BPE data
+    except Exception as err:
         raise ContextQueryError(
             f"Could not load tiktoken encoding {encoding or 'cl100k_base'}: {err}"
         ) from err
@@ -294,7 +294,7 @@ def _artifact_records(lock: dict[str, Any], store: Path) -> list[tuple[int, dict
             or run.get("project") != lock["project"]
         ):
             raise ContextQueryError("Frozen artifact does not match the locked run")
-        records = _read_jsonl(staged / "documents.ndjson")
+        records = read_ndjson(staged / "documents.ndjson", error=ProjectError)
     if sorted(str(row["content_hash"]) for row in records if row.get("content_hash")) != lock.get(
         "content_hashes"
     ) or _content_hash_summary(records) != lock.get("content_hash_summary"):
@@ -463,7 +463,8 @@ def _indexed_passages(
                     "WHERE passages_fts MATCH ?",
                     (match,),
                 ).fetchall()
-    except sqlite3.Error:
+    except sqlite3.Error as err:
+        _log.debug("Query index %s unreadable; scanning the artifact: %s", path, err)
         return None
     passages = [dict(row) for row in rows]
     for passage in passages:

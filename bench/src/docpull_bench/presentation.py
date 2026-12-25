@@ -10,6 +10,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from docpull._jsonutil import write_json
+
 
 def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -110,9 +112,8 @@ def create_presentation(bundle: Path, *, output_dir: Path) -> Path:
             "source_status": source_manifest.get("status", "historical"),
             "files": {"SUMMARY.md": _sha256(summary_path)},
         }
-        (staging / "presentation.manifest.json").write_text(
-            json.dumps(presentation_manifest, indent=2, sort_keys=True) + "\n",
-            encoding="utf-8",
+        write_json(
+            staging / "presentation.manifest.json", presentation_manifest, sort_keys=True, ensure_ascii=True
         )
         if refreshing:
             summary_path.replace(output_dir / "SUMMARY.md")

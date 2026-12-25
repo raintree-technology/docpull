@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import tempfile
@@ -14,6 +15,7 @@ from urllib.parse import quote, urlparse
 from bs4 import BeautifulSoup, Tag
 from defusedxml import ElementTree
 
+from .._jsonutil import write_ndjson
 from ..document_parse import DocumentParseError, ParsedDocument, parse_one_document
 from ..http.client import AsyncHttpClient
 from ..http.rate_limiter import PerHostRateLimiter
@@ -30,6 +32,8 @@ from .typed import (
     write_typed_pack,
 )
 from .typed_models import PaperMetadataArtifact
+
+logger = logging.getLogger(__name__)
 
 PAPER_WORKFLOW = "paper-pack"
 DEFAULT_PAPER_OUTPUT_DIR = Path("packs/papers")
@@ -78,10 +82,7 @@ def build_paper_pack(
         ).model_dump(mode="json"),
     )
 
-    references_path.write_text(
-        "".join(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n" for row in reference_rows),
-        encoding="utf-8",
-    )
+    write_ndjson(references_path, reference_rows, sort_keys=True)
     return write_typed_pack(
         workflow=PAPER_WORKFLOW,
         output_format="paper",
@@ -347,7 +348,8 @@ def _pubmed_references(pmid: str) -> list[dict[str, Any]]:
         url += "&api_key=" + quote(api_key, safe="")
     try:
         response = read_https_text(url, accept="application/json", source_contract="ncbi_eutils")
-    except ValueError:
+    except ValueError as err:
+        logger.warning("PubMed references unavailable for %s: %s", pmid, err)
         return []
     payload = json.loads(response.text)
     linksets = payload.get("linksets") if isinstance(payload, dict) else []

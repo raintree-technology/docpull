@@ -25,6 +25,7 @@ from collections.abc import Iterable
 from typing import Any
 from urllib.parse import urlparse
 
+from ._jsonutil import read_ndjson, write_ndjson
 from .headings import heading_index
 from .query_conflicts import fact_spans
 
@@ -937,28 +938,23 @@ CLAIMS_FILENAME = "claims.jsonl"
 
 
 def write_run_claims(run_dir: Any, records: list[dict[str, Any]]) -> int:
-    from .project import _write_jsonl
-
     claims = extract_all(records)
-    _write_jsonl(run_dir / CLAIMS_FILENAME, claims)
+    write_ndjson(run_dir / CLAIMS_FILENAME, claims)
     return len(claims)
 
 
 def run_claims(run_dir: Any) -> list[dict[str, Any]]:
     """Claims for a run: ``claims.jsonl`` when present and current, else extracted from its documents."""
-    import json
-
     path = run_dir / CLAIMS_FILENAME
     if path.exists():
-        rows = [json.loads(line) for line in path.read_text(encoding="utf-8").split("\n") if line.strip()]
+        rows = read_ndjson(path)
         # An empty file does not say which extractor found nothing.
         if rows and all(row.get("extractor", {}).get("version") == EXTRACTOR_VERSION for row in rows):
             return rows
     documents = run_dir / "documents.jsonl"
     if not documents.exists():
         return []
-    records = [json.loads(line) for line in documents.read_text(encoding="utf-8").split("\n") if line.strip()]
-    return extract_all(records)
+    return extract_all(read_ndjson(documents))
 
 
 def _project_run(root: Any, run_id: str | None) -> tuple[Any, str]:

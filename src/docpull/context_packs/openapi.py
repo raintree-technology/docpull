@@ -14,7 +14,7 @@ import yaml
 
 from .._jsonutil import decode_body as _decode_response
 from .._jsonutil import first_string as _first_string
-from .._jsonutil import slugify
+from .._jsonutil import slugify, write_ndjson
 from .._jsonutil import string_list as _string_list
 from ..conversion.chunking import TokenCounter, chunk_markdown
 from ..http.client import AsyncHttpClient
@@ -63,61 +63,58 @@ def build_openapi_pack(
     source_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
 
     items = [*operations, *schemas]
-    with documents_path.open("w", encoding="utf-8") as ndjson:
-        for index, item in enumerate(items, start=1):
-            markdown = _item_markdown(item, spec=spec)
-            source_path = sources_dir / f"{index:03d}-{_slugify(item['title'])}.md"
-            source_path.write_text(markdown, encoding="utf-8")
-            source_entries.append(
-                {
-                    "index": index,
-                    "url": item["url"],
-                    "title": item["title"],
-                    "path": artifact_ref(output_dir, source_path),
-                    "kind": item["kind"],
-                }
+    for index, item in enumerate(items, start=1):
+        markdown = _item_markdown(item, spec=spec)
+        source_path = sources_dir / f"{index:03d}-{_slugify(item['title'])}.md"
+        source_path.write_text(markdown, encoding="utf-8")
+        source_entries.append(
+            {
+                "index": index,
+                "url": item["url"],
+                "title": item["title"],
+                "path": artifact_ref(output_dir, source_path),
+                "kind": item["kind"],
+            }
+        )
+        chunks = chunk_markdown(markdown, max_tokens=chunk_tokens, counter=counter)
+        if not chunks:
+            fallback_markdown = f"# {item['title']}\n\n{markdown}"
+            chunks = chunk_markdown(fallback_markdown, max_tokens=chunk_tokens, counter=counter)
+        for chunk in chunks:
+            record = DocumentRecord.from_page(
+                url=item["url"],
+                title=item["title"],
+                content=chunk.text,
+                metadata={
+                    **item["metadata"],
+                    "source_url": source_url,
+                    "source_kind": source_kind,
+                    "source_document_hash": source_hash,
+                    "source_path": artifact_ref(output_dir, source_path),
+                },
+                extraction={
+                    "workflow": OPENAPI_WORKFLOW,
+                    "parsed_at": utc_now_iso(),
+                    "openapi_version": _spec_version(spec),
+                },
+                source_type=f"openapi_{item['kind']}",
+                content_type="text/markdown",
+                mime_type="text/markdown",
+                route={
+                    "name": "local-openapi-parse",
+                    "output_format": "openapi",
+                    "source_kind": source_kind,
+                    "source_url": source_url,
+                    "item_kind": item["kind"],
+                },
+                rights=default_rights_state(),
+                chunk_index=chunk.index,
+                chunk_heading=chunk.heading,
+                token_count=chunk.token_count,
             )
-            chunks = chunk_markdown(markdown, max_tokens=chunk_tokens, counter=counter)
-            if not chunks:
-                fallback_markdown = f"# {item['title']}\n\n{markdown}"
-                chunks = chunk_markdown(fallback_markdown, max_tokens=chunk_tokens, counter=counter)
-            for chunk in chunks:
-                record = DocumentRecord.from_page(
-                    url=item["url"],
-                    title=item["title"],
-                    content=chunk.text,
-                    metadata={
-                        **item["metadata"],
-                        "source_url": source_url,
-                        "source_kind": source_kind,
-                        "source_document_hash": source_hash,
-                        "source_path": artifact_ref(output_dir, source_path),
-                    },
-                    extraction={
-                        "workflow": OPENAPI_WORKFLOW,
-                        "parsed_at": utc_now_iso(),
-                        "openapi_version": _spec_version(spec),
-                    },
-                    source_type=f"openapi_{item['kind']}",
-                    content_type="text/markdown",
-                    mime_type="text/markdown",
-                    route={
-                        "name": "local-openapi-parse",
-                        "output_format": "openapi",
-                        "source_kind": source_kind,
-                        "source_url": source_url,
-                        "item_kind": item["kind"],
-                    },
-                    rights=default_rights_state(),
-                    chunk_index=chunk.index,
-                    chunk_heading=chunk.heading,
-                    token_count=chunk.token_count,
-                )
-                records.append(record)
-                manifest.add_record(record, source_path)
-                payload = record.model_dump(mode="json", exclude_none=True)
-                ndjson.write(json.dumps(payload, ensure_ascii=False))
-                ndjson.write("\n")
+            records.append(record)
+            manifest.add_record(record, source_path)
+    write_ndjson(documents_path, (record.model_dump(mode="json", exclude_none=True) for record in records))
 
     manifest_path = manifest.finalize()
     index_payload = {

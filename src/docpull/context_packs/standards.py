@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+import aiohttp
 from bs4 import BeautifulSoup, Tag
 from defusedxml import ElementTree
 
@@ -23,6 +25,8 @@ from .typed import (
     write_typed_pack,
 )
 from .typed_models import StandardsMetadataArtifact
+
+logger = logging.getLogger(__name__)
 
 STANDARDS_WORKFLOW = "standards-pack"
 DEFAULT_STANDARDS_OUTPUT_DIR = Path("packs/standards")
@@ -143,7 +147,8 @@ def _rfc_index_metadata(number: str) -> dict[str, Any]:
             "https://www.rfc-editor.org/rfc-index.xml", accept="application/xml, text/xml"
         )
         root = ElementTree.fromstring(index.text.encode("utf-8"))
-    except Exception:
+    except (aiohttp.ClientError, OSError, TimeoutError, ValueError, ElementTree.ParseError) as err:
+        logger.warning("RFC index unavailable; RFC %s metadata will be partial: %s", number, err)
         return {}
     target = f"RFC{number}"
     for entry in root.iter():
@@ -177,7 +182,8 @@ def _ietf_standard(name: str) -> dict[str, Any]:
         parsed = json.loads(read_https_text(api_url, accept="application/json").text)
         if isinstance(parsed, dict):
             metadata = parsed
-    except ValueError:
+    except ValueError as err:
+        logger.warning("Datatracker metadata unavailable for %s: %s", name, err)
         metadata = {}
     html_url = f"https://datatracker.ietf.org/doc/html/{quote(name, safe='')}"
     html = read_https_text(html_url, accept="text/html")

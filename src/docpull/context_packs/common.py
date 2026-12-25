@@ -11,8 +11,11 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
+import aiohttp
 from bs4 import BeautifulSoup
 
+from .._fileutil import atomic_write_text
+from .._jsonutil import iter_ndjson, write_json
 from ..accounting import RunAccounting, default_route_steps, write_run_accounting
 from ..contracts import (
     ArtifactManifest,
@@ -319,19 +322,6 @@ def jsonable(value: Any) -> Any:
     return value
 
 
-def write_json(path: Path, payload: dict[str, Any] | list[Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-
-
-def append_ndjson(path: Path, records: list[dict[str, Any]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records),
-        encoding="utf-8",
-    )
-
-
 def artifact_ref(base: Path, path: Path) -> str:
     try:
         return str(path.resolve().relative_to(base.resolve()))
@@ -561,15 +551,7 @@ def pages_from_local_pack(value: str | Path) -> list[PageSnapshot] | None:
     website_metadata_by_identity: dict[tuple[str, str], dict[str, Any]] = {}
     records_path = path.resolve() / "documents.ndjson"
     if records_path.is_file():
-        for line in records_path.read_text(encoding="utf-8").split("\n"):
-            if not line.strip():
-                continue
-            try:
-                row = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if not isinstance(row, dict):
-                continue
+        for row in iter_ndjson(records_path, lenient=True):
             identity = (str(row.get("document_id") or ""), str(row.get("content_hash") or ""))
             website_metadata_by_identity[identity] = {
                 key: row[key]
@@ -830,9 +812,7 @@ async def fetch_asset(
         )
     except UnsafeDownloadError as err:
         return AssetRef(safe_url, kind, source_url, status="rejected", warning=str(err)[:200])
-    except (OSError, TimeoutError, ValueError) as err:
-        return AssetRef(safe_url, kind, source_url, status="failed", warning=str(err)[:200])
-    except Exception as err:  # noqa: BLE001
+    except (aiohttp.ClientError, OSError, TimeoutError, ValueError) as err:
         return AssetRef(safe_url, kind, source_url, status="failed", warning=str(err)[:200])
 
 
@@ -1243,9 +1223,9 @@ def write_documents_pack(
             }
         )
     records_path = output_dir / "documents.ndjson"
-    records_path.write_text(
+    atomic_write_text(
+        records_path,
         "".join(record.model_dump_json(exclude_none=True) + "\n" for record in records),
-        encoding="utf-8",
     )
     manifest_path = output_dir / "corpus.manifest.json"
     manifest_payload = {

@@ -18,8 +18,10 @@ from rich.console import Console
 from rich.markup import escape
 
 from ._fileutil import file_lock
+from ._jsonutil import iter_ndjson, write_ndjson
+from ._jsonutil import write_json as _write_json
 from .local_workflows import LocalWorkflowError, audit_pack, refresh_pack
-from .pack_tools import PackToolError, _artifact_ref, _write_json, diff_packs
+from .pack_tools import PackToolError, _artifact_ref, diff_packs
 from .run_outputs import RunOutputError, add_output_arguments, emit_run_outputs, post_webhook
 from .state_paths import resolve_default_state_path
 from .time_utils import utc_now_iso
@@ -255,7 +257,7 @@ def run_monitor_cli(argv: list[str] | None = None) -> int:
     except (MonitorError, LocalWorkflowError, PackToolError) as err:
         console.print("[red]Monitor error:[/red] " + escape(str(err)))
         return 1
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:  # noqa: BLE001 - CLI boundary: report any failure and exit 1
         console.print("[red]Monitor failed:[/red] " + escape(str(err)))
         return 1
     return 1
@@ -480,10 +482,7 @@ def _run_monitor_locked(
         classes_path = run_dir / "change.classes.json"
         evals_path = run_dir / "evals.jsonl"
         _write_json(classes_path, classifications)
-        evals_path.write_text(
-            "".join(json.dumps(record, sort_keys=True) + "\n" for record in classifications["evals"]),
-            encoding="utf-8",
-        )
+        write_ndjson(evals_path, classifications["evals"], sort_keys=True, ensure_ascii=True)
     else:
         audit = None
         diff_path = None
@@ -615,13 +614,13 @@ def _validate_slack_webhook(url: str, *, flag: str = "--slack-webhook") -> None:
 
 
 def _post_json(url: str, body: dict[str, Any]) -> int:
-    request = urllib.request.Request(  # noqa: S310 - scheme validated as https above
+    request = urllib.request.Request(
         url,
         data=json.dumps(body).encode("utf-8"),
         headers={"Content-Type": "application/json"},
         method="POST",
     )
-    with urllib.request.urlopen(request, timeout=15) as response:  # noqa: S310
+    with urllib.request.urlopen(request, timeout=15) as response:
         return int(response.status)
 
 
@@ -662,13 +661,11 @@ def _change_fingerprint(dedupe_key: str, diff_payload: dict[str, Any], refreshed
         hashes: dict[str, str] = {}
         documents = refreshed_pack_dir / "documents.ndjson"
         if wanted and documents.exists():
-            for line in documents.read_text(encoding="utf-8").split("\n"):
-                try:
-                    record = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                url = record.get("url") if isinstance(record, dict) else None
+            for record in iter_ndjson(documents, lenient=True):
+                url = record.get("url")
                 if url in wanted:
+                    # Fallback hashes the record as docpull writes it, one documents.ndjson line.
+                    line = json.dumps(record, ensure_ascii=False)
                     hashes[str(url)] = str(
                         record.get("content_hash") or hashlib.sha256(line.encode("utf-8")).hexdigest()
                     )
@@ -991,15 +988,7 @@ def _monitor_records_by_url(path: Path) -> dict[str, list[dict[str, Any]]]:
     records: dict[str, list[dict[str, Any]]] = {}
     if not path.exists():
         return records
-    for line in path.read_text(encoding="utf-8").split("\n"):
-        if not line.strip():
-            continue
-        try:
-            record = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(record, dict):
-            continue
+    for record in iter_ndjson(path, lenient=True):
         url = str(record.get("url") or "")
         if url:
             records.setdefault(url, []).append(record)

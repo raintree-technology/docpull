@@ -79,7 +79,7 @@ class LinkCrawler:
 
         try:
             soup = BeautifulSoup(html, "html.parser")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - bs4 raises arbitrary errors on hostile markup
             logger.debug(f"Failed to parse HTML: {e}")
             return links
 

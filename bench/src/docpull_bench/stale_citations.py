@@ -28,6 +28,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from docpull._jsonutil import write_ndjson
+
 BENCHMARK_ID = "docpull-stale-citations"
 BENCHMARK_VERSION = "1.0.0"
 
@@ -248,10 +250,7 @@ def build_corpus(seed: int = 7, pages: int = 10, facts_per_page: int = 5) -> dic
 
 
 def _write_pack(directory: Path, records: list[dict[str, Any]]) -> Path:
-    directory.mkdir(parents=True, exist_ok=True)
-    with (directory / "documents.ndjson").open("w", encoding="utf-8") as handle:
-        for record in records:
-            handle.write(json.dumps(record, sort_keys=True) + "\n")
+    write_ndjson(directory / "documents.ndjson", records, sort_keys=True, ensure_ascii=True)
     return directory
 
 

@@ -293,7 +293,7 @@ class PolicyConfig(BaseModel):
                 import yaml
 
                 data = yaml.safe_load(raw)
-        except Exception as err:  # noqa: BLE001
+        except Exception as err:
             raise PolicyError(f"Could not parse policy file {path}: {err}") from err
         if data is None:
             data = {}
@@ -307,7 +307,7 @@ class PolicyConfig(BaseModel):
                 loc = ".".join(str(part) for part in issue.get("loc", ())) or "policy"
                 messages.append(f"{loc}: {issue.get('msg', 'invalid value')}")
             raise PolicyError("; ".join(messages)) from err
-        except Exception as err:  # noqa: BLE001
+        except Exception as err:
             raise PolicyError(str(err)) from err
 
     def allows_url(self, url: str) -> tuple[bool, str | None]:

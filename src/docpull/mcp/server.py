@@ -56,7 +56,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import ipaddress
-import json
 import logging
 import os
 import sys
@@ -65,6 +64,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 from .. import __version__
+from .._jsonutil import read_json
 from ..accounting import (
     RunAccounting,
     blocked_action,
@@ -1049,8 +1049,8 @@ async def _dispatch_project_tool(name: str, arguments: dict[str, Any]) -> ToolRe
 
 def _read_accounting_payload(path: Path) -> dict[str, Any] | None:
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        payload = read_json(path, error=ValueError, required=False)
+    except (OSError, ValueError):
         return None
     if not isinstance(payload, dict):
         return None
@@ -1814,7 +1814,7 @@ async def _dispatch_tool(
 
     except ValueError as err:
         result = ToolResult(str(err), is_error=True)
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:
         logger.exception("Tool %s raised", name)
         result = ToolResult(f"Tool error: {type(err).__name__}: {err}", is_error=True)
     return result
@@ -1832,14 +1832,14 @@ def _create_server() -> Any | None:
         )
         return None
 
-    server: Server = Server(  # type: ignore[no-any-unimported]
+    server: Server = Server(
         "docpull",
         version=__version__,
         instructions=server_instructions(mcp_tools_for_toolsets(_enabled_toolsets)),
     )
 
-    @server.list_tools()  # type: ignore[misc,no-untyped-call]
-    async def _list_tools() -> list[Tool]:  # type: ignore[no-any-unimported]
+    @server.list_tools()
+    async def _list_tools() -> list[Tool]:
         tools = [
             Tool(
                 name="fetch_url",
@@ -3114,15 +3114,13 @@ def _create_server() -> Any | None:
                     progress=float(done),
                     total=float(total) if total is not None else None,
                 )
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001 - progress is best-effort; a dropped client session must not fail the tool
                 logger.debug("progress notification failed", exc_info=True)
 
         return _cb
 
-    @server.call_tool()  # type: ignore[misc,no-untyped-call]
-    async def _call_tool(  # type: ignore[no-any-unimported]
-        name: str, arguments: dict[str, Any]
-    ) -> CallToolResult:
+    @server.call_tool()
+    async def _call_tool(name: str, arguments: dict[str, Any]) -> CallToolResult:
         result = await _dispatch_tool(
             name,
             arguments,

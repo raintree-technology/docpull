@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from pathlib import Path
 from typing import Any
@@ -10,6 +11,7 @@ from urllib.parse import urljoin, urlparse
 
 from bs4 import Tag
 
+from .._jsonutil import write_ndjson
 from ..policy import PolicyConfig
 from ..time_utils import utc_now_iso as _generated_at
 from .common import (
@@ -17,7 +19,6 @@ from .common import (
     ContextPackError,
     ContextPackRun,
     PageSnapshot,
-    append_ndjson,
     artifact_ref,
     domain_from_input,
     ensure_policy_for_domain,
@@ -34,6 +35,8 @@ from .common import (
     write_basic_pack_files,
     write_json,
 )
+
+logger = logging.getLogger(__name__)
 
 PRODUCT_WORKFLOW = "product-pack"
 DEFAULT_PRODUCT_OUTPUT_DIR = Path("packs/products")
@@ -124,7 +127,7 @@ def build_product_pack(
 
     products_path = run.output_dir / "products.ndjson"
     pricing_path = run.output_dir / "pricing.matrix.json"
-    append_ndjson(products_path, products)
+    write_ndjson(products_path, products)
     write_json(
         pricing_path,
         {
@@ -307,7 +310,9 @@ def _pricing_rows(page: PageSnapshot, pages: list[PageSnapshot]) -> list[dict[st
         tags: list[Any]
         try:
             tags = list(soup.select(selector))
-        except Exception:  # noqa: BLE001
+        except Exception as err:  # noqa: BLE001 - bs4/soupsieve can raise arbitrary errors on hostile markup
+            # Skip this selector; the other selectors and the page-text fallback still apply.
+            logger.debug("Pricing selector %s failed on %s: %s", selector, page.url, err)
             tags = []
         for tag in tags[:80]:
             text = " ".join(tag.get_text(" ").split())

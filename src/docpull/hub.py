@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import logging
 import platform
 import re
 import subprocess  # nosec B404
@@ -27,7 +28,10 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from ._jsonutil import iter_ndjson, write_json
 from .time_utils import utc_now_iso
+
+logger = logging.getLogger(__name__)
 
 HUB_SCHEMA_VERSION = 1
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
@@ -55,21 +59,18 @@ def project_summary(root: Path) -> dict[str, Any]:
                 f"The locked run {lock['run_id']} is missing; "
                 "run `docpull install --frozen` or `docpull sync` first"
             )
-        for line in documents.read_text(encoding="utf-8").split("\n"):
-            if line.strip():
-                record = json.loads(line)
-                if record.get("url"):
-                    pages[str(record["url"])] = str(record.get("content_hash") or "")
+        for record in iter_ndjson(documents, error=HubError):
+            if record.get("url"):
+                pages[str(record["url"])] = str(record.get("content_hash") or "")
     claims: dict[str, str] = {}
     claims_file = run_dir / "claims.jsonl"
     if lock.get("run_id") and claims_file.exists():
-        for line in claims_file.read_text(encoding="utf-8").split("\n"):
-            if line.strip():
-                claim = json.loads(line)
-                claims[str(claim["claim_id"])] = str(claim["value_key"])
+        for claim in iter_ndjson(claims_file, error=HubError):
+            claims[str(claim["claim_id"])] = str(claim["value_key"])
     try:
         reliance = build_reliance(root)
-    except (ProjectError, OSError, ValueError):
+    except (ProjectError, OSError, ValueError) as err:
+        logger.warning("Publishing without a reliance index: %s", err)
         reliance = {"claims": {}, "urls": {}}
     return {
         "schema_version": HUB_SCHEMA_VERSION,
@@ -131,7 +132,7 @@ def publish(root: Path, hub: Path, *, name: str | None = None) -> Path:
                 f"{target} was published from another repo. Pass --name to publish under another name, "
                 "or delete that file if this project moved"
             )
-    target.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    write_json(target, summary, sort_keys=True, ensure_ascii=True)
     return target
 
 

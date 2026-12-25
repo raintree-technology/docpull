@@ -41,7 +41,7 @@ class ChunkStep:
                 max_tokens=self._max_tokens,
                 counter=self._counter,
             )
-        except Exception as err:  # noqa: BLE001
+        except Exception as err:  # noqa: BLE001 - chunking is optional enrichment; the page is still saved unchunked
             logger.warning("Chunking failed for %s: %s", ctx.url, err)
             return ctx
         ctx.chunks = list(chunks)

@@ -63,7 +63,7 @@ def check_network() -> tuple[bool, str]:
         return True, "[OK] Network connectivity"
     except socket.gaierror:
         return False, "[FAIL] Network connectivity - DNS resolution failed"
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - doctor reports any resolver failure instead of crashing
         return False, f"[WARN] Network connectivity - {str(e)}"
 
 
@@ -89,7 +89,7 @@ def check_output_dir(output_dir: Path | None = None) -> tuple[bool, str]:
         return True, f"[OK] Output directory writable ({test_dir})"
     except PermissionError:
         return False, f"[FAIL] Output directory - permission denied ({test_dir})"
-    except Exception as e:
+    except OSError as e:
         return False, f"[FAIL] Output directory - {str(e)} ({test_dir})"
 
 

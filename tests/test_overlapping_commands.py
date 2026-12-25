@@ -33,7 +33,7 @@ def _run_together(*commands: Callable[[], Any]) -> None:
     def run(command: Callable[[], Any]) -> None:
         try:
             command()
-        except BaseException as err:
+        except BaseException as err:  # noqa: BLE001 - collected for the main-thread assert; pytest outcomes are BaseException
             errors.append(err)
 
     threads = [threading.Thread(target=run, args=(command,), daemon=True) for command in commands]

@@ -32,6 +32,7 @@ FIXTURES = ROOT / "tests" / "fixtures" / "heuristics"
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
+from docpull._jsonutil import read_ndjson  # noqa: E402
 from docpull.impact import _classify_change, _passage_in  # noqa: E402
 from docpull.query_conflicts import find_conflicts  # noqa: E402
 from docpull.url_versions import infer_version_detail  # noqa: E402
@@ -39,16 +40,12 @@ from docpull.url_versions import infer_version_detail  # noqa: E402
 FLOORS = {"versions": 0.95, "conflicts": 0.95, "impact_contradicted": 0.90}
 
 
-def _read_jsonl(path: Path) -> list[dict[str, Any]]:
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-
-
 def _ratio(hits: int, total: int) -> float | None:
     return round(hits / total, 4) if total else None
 
 
 def eval_versions(path: Path) -> dict[str, Any]:
-    rows = _read_jsonl(path)
+    rows = read_ndjson(path, objects_only=False)
     predicted = correct = positives = found = 0
     per_rule: dict[str, Counter[str]] = defaultdict(Counter)
     misses: list[dict[str, Any]] = []
@@ -96,7 +93,7 @@ def eval_versions(path: Path) -> dict[str, Any]:
 
 
 def eval_conflicts(path: Path) -> dict[str, Any]:
-    cases = _read_jsonl(path)
+    cases = read_ndjson(path, objects_only=False)
     predicted = correct = expected_total = found = 0
     per_rule: dict[str, Counter[str]] = defaultdict(Counter)
     misses: list[dict[str, Any]] = []
@@ -206,7 +203,7 @@ def classify_impact(old_text: str, new_text: str, *, semantic: bool) -> dict[str
 
 
 def eval_impact(path: Path) -> dict[str, Any]:
-    cases = _read_jsonl(path)
+    cases = read_ndjson(path, objects_only=False)
     statuses = ("valid", "stale", "contradicted", "reworded")
     predicted: Counter[str] = Counter()
     correct: Counter[str] = Counter()

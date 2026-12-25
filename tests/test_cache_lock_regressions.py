@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -11,6 +12,7 @@ from urllib.parse import urlparse
 
 import pytest
 
+from docpull import _fileutil
 from docpull import project as project_module
 from docpull.models.events import EventType
 from docpull.project import (
@@ -68,17 +70,17 @@ def test_failed_sync_keeps_previous_lock(synced: Path, monkeypatch: pytest.Monke
     assert (synced / ".docpull/latest-run").read_text().strip() == "run_good"
 
 
+def _power_loss(fd: int) -> None:
+    """Stand-in for ``os.fsync``: the temp file is half on disk when power goes."""
+    os.ftruncate(fd, os.fstat(fd).st_size // 2)
+    raise OSError("power loss")
+
+
 def test_crash_while_writing_lock_keeps_old_lock(synced: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     before = (synced / ".docpull/context.lock.json").read_bytes()
-    original = Path.write_text
-
-    def crash(self: Path, data: str, *args: Any, **kwargs: Any) -> int:
-        original(self, data[: len(data) // 2], *args, **kwargs)
-        raise OSError("power loss")
-
-    monkeypatch.setattr(Path, "write_text", crash)
-    with pytest.raises(OSError):
-        project_module._write_json(synced / ".docpull/context.lock.json", {"project": "x" * 100})
+    monkeypatch.setattr(_fileutil.os, "fsync", _power_loss)
+    with pytest.raises(OSError, match="power loss"):
+        project_module.write_json(synced / ".docpull/context.lock.json", {"project": "x" * 100})
     monkeypatch.undo()
     assert (synced / ".docpull/context.lock.json").read_bytes() == before
     assert not list((synced / ".docpull").glob(".*.tmp"))
@@ -87,17 +89,12 @@ def test_crash_while_writing_lock_keeps_old_lock(synced: Path, monkeypatch: pyte
 def test_crash_while_saving_config_keeps_old_config(synced: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     before = (synced / "docpull.yaml").read_bytes()
     config = project_module.load_project_config(synced)
-    original = Path.write_text
-
-    def crash(self: Path, data: str, *args: Any, **kwargs: Any) -> int:
-        original(self, data[: len(data) // 2], *args, **kwargs)
-        raise OSError("power loss")
-
-    monkeypatch.setattr(Path, "write_text", crash)
-    with pytest.raises(OSError):
+    monkeypatch.setattr(_fileutil.os, "fsync", _power_loss)
+    with pytest.raises(OSError, match="power loss"):
         project_module.save_project_config(synced, config.model_copy(update={"name": "renamed"}))
     monkeypatch.undo()
     assert (synced / "docpull.yaml").read_bytes() == before
+    assert not list(synced.glob(".*.tmp"))
     assert ProjectError  # config still loads
     project_module.load_project_config(synced)
 
@@ -106,7 +103,7 @@ def _two_source_project(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Two sources whose fetched content differs per URL and per call."""
     fetcher = _install_fake_fetcher(monkeypatch, ["unused"])
 
-    async def run(self: Any) -> Any:  # noqa: ANN401
+    async def run(self: Any) -> Any:
         fetcher.calls += 1
         content = f"# T\ncontent {self.config.url} v{fetcher.calls}"
         directory = self.config.output.directory
@@ -148,7 +145,7 @@ def test_sync_that_loses_a_source_keeps_previous_lock(
     before = (tmp_path / ".docpull/context.lock.json").read_bytes()
     original = project_module._sync_source
 
-    async def flaky(**kwargs: Any) -> Any:  # noqa: ANN401
+    async def flaky(**kwargs: Any) -> Any:
         if urlparse(kwargs["source"].url).hostname == "b.example.com":
             raise OSError("network down")
         return await original(**kwargs)

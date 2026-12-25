@@ -7,11 +7,11 @@ callers can inspect record shapes without installing LangChain or LlamaIndex.
 from __future__ import annotations
 
 import hashlib
-import json
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from .._jsonutil import iter_ndjson_numbered
 from .._jsonutil import optional_int as _optional_int
 from .._jsonutil import stable_id as _stable_id
 from ..pack_reader import PackReadError, load_pack
@@ -46,15 +46,7 @@ def iter_pack_records(pack_dir: Path | str) -> Iterator[dict[str, Any]]:
 
 
 def _iter_jsonl_records(path: Path) -> Iterator[dict[str, Any]]:
-    for index, line in enumerate(path.read_text(encoding="utf-8").split("\n"), start=1):
-        if not line.strip():
-            continue
-        try:
-            data = json.loads(line)
-        except json.JSONDecodeError as err:
-            raise PackReadError(f"Invalid NDJSON in {path} line {index}: {err}") from err
-        if not isinstance(data, dict):
-            raise PackReadError(f"Invalid NDJSON in {path} line {index}: expected object")
+    for index, data in iter_ndjson_numbered(path, error=PackReadError):
         url = str(data.get("url") or "")
         if not url:
             raise PackReadError(f"Document record in {path} line {index} is missing url")

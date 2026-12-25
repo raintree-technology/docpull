@@ -190,13 +190,14 @@ class Soft404Detector:
         try:
             allowed = self._robots_allowed is not None and bool(self._robots_allowed(probe_url))
         except Exception:  # noqa: BLE001 - unreadable robots never widens access
+            logger.debug("robots check failed for soft-404 probe %s", probe_url, exc_info=True)
             allowed = False
         if not allowed:
             probe.outcome = "robots_disallowed"
             return
         try:
             response = await self._client.get(probe_url, timeout=30.0)
-        except Exception as exc:  # noqa: BLE001 - a failed probe only disables detection
+        except Exception as exc:  # noqa: BLE001 - HttpClient protocol raises unspecified errors; a failed probe only disables detection
             status = getattr(exc, "status", None)
             probe.status = status if isinstance(status, int) else None
             probe.outcome = "real_404" if probe.status in {404, 410} else "failed"

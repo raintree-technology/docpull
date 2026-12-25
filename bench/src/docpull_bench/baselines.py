@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-import json
 from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 from statistics import median
 from typing import Any
+
+from docpull._jsonutil import write_json
 
 from .integrity import file_sha256, load_portable_report, strict_json_file
 from .models import CaseScore
@@ -32,8 +33,7 @@ def update_baseline(report_path: Path, baseline_path: Path, *, reason: str) -> d
         "cache_policy": report.manifest.cache_policy,
         "cases": _case_snapshot(report.scores),
     }
-    baseline_path.parent.mkdir(parents=True, exist_ok=True)
-    baseline_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    write_json(baseline_path, payload, sort_keys=True, ensure_ascii=True)
     return payload
 
 

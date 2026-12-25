@@ -26,6 +26,7 @@ import pytest
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from docpull._jsonutil import read_ndjson
 from tests.offline_site import edit_config, install_site, make_project, page
 
 TAIL_LINES = 40
@@ -118,9 +119,7 @@ def _lock_state(root: Path) -> dict[str, Any]:
     urls: list[str] = []
     documents = root / f".docpull/runs/{run_id}/documents.jsonl"
     if isinstance(run_id, str) and documents.exists():
-        for line in documents.read_text().splitlines():
-            if line.strip():
-                urls.append(json.loads(line)["url"])
+        urls.extend(record["url"] for record in read_ndjson(documents))
     return {"run_id": run_id, "lock_hash": lock.get("lock_hash"), "urls": sorted(set(urls))}
 
 

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from rich.console import Console
 from rich.markup import escape
 
+from ._fileutil import atomic_write_text
 from .models.config import ContentFilterConfig, DocpullConfig, OutputConfig, ProfileName
 from .models.document import DocumentRecord
 from .models.run import RunIdentity
@@ -136,7 +137,7 @@ def run_refresh_cli(argv: list[str] | None = None) -> int:
     except (LocalWorkflowError, PackToolError) as err:
         console.print("[red]Refresh error:[/red] " + escape(str(err)))
         return 1
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:  # noqa: BLE001 - CLI boundary: report any failure and exit 1
         console.print("[red]Refresh failed:[/red] " + escape(str(err)))
         return 1
 
@@ -355,9 +356,8 @@ def _write_refreshed_pack(
     old_pack_metadata: dict[str, Any],
 ) -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
-    (output_dir / "documents.ndjson").write_text(
-        "".join(record.model_dump_json() + "\n" for record in records),
-        encoding="utf-8",
+    atomic_write_text(
+        output_dir / "documents.ndjson", "".join(record.model_dump_json() + "\n" for record in records)
     )
     _write_json(
         output_dir / "corpus.manifest.json",

@@ -420,8 +420,8 @@ class HtmlToMarkdown:
 
             return markdown
 
-        except Exception as e:
-            logger.error(f"Failed to convert HTML to Markdown: {e}")
+        except Exception as e:  # noqa: BLE001 - html2text raises arbitrary errors on hostile HTML; fall back to plain text
+            logger.error("Failed to convert HTML to Markdown for %s: %s", url, e)
             # Return plain text as fallback
             from bs4 import BeautifulSoup
 

@@ -24,11 +24,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
+
+from docpull._jsonutil import write_ndjson
+
+logger = logging.getLogger(__name__)
 
 BENCHMARK_ID = "docpull-stale-citations-wayback"
 BENCHMARK_VERSION = "1.0.0"
@@ -60,7 +65,7 @@ CASES: tuple[str, ...] = (
 
 def _get(url: str, *, timeout: float = 60.0) -> bytes:
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - fixed https hosts
+    with urllib.request.urlopen(request, timeout=timeout) as response:
         return bytes(response.read())
 
 
@@ -244,7 +249,8 @@ def run_wayback_benchmark(
                 continue
             old_md = snapshot_markdown(url, pair[0], cache_dir)
             new_md = snapshot_markdown(url, pair[1], cache_dir)
-        except Exception:  # noqa: BLE001 - one bad page must not sink the run
+        except Exception as err:  # noqa: BLE001 - one bad page must not sink the run
+            logger.warning("Wayback comparison failed for %s: %s", url, err)
             pages["failed"] += 1
             continue
         if not old_md.strip() or not new_md.strip():
@@ -256,10 +262,7 @@ def run_wayback_benchmark(
         new_records.append({"url": url, "content": new_md, "content_hash": _content_hash(new_md)})
 
     pack = work_dir / "new-pack"
-    pack.mkdir(parents=True, exist_ok=True)
-    with (pack / "documents.ndjson").open("w", encoding="utf-8") as handle:
-        for record in new_records:
-            handle.write(json.dumps(record, sort_keys=True) + "\n")
+    write_ndjson(pack / "documents.ndjson", new_records, sort_keys=True, ensure_ascii=True)
 
     ids = {c["id"] for c in citations}
     new_hash = {r["url"]: r["content_hash"] for r in new_records}
@@ -290,23 +293,20 @@ def run_wayback_benchmark(
 
     # Review sheet for labelling; stays in the work directory.
     by_id = {item["id"]: item for item in default["items"]}
-    with (work_dir / "review.jsonl").open("w", encoding="utf-8") as handle:
-        for citation in citations:
-            item = by_id.get(citation["id"], {})
-            handle.write(
-                json.dumps(
-                    {
-                        "id": citation["id"],
-                        "url": citation["url"],
-                        "old": citation["text"],
-                        "new": (item.get("candidate") or {}).get("text"),
-                        "status": item.get("status"),
-                        "label": labels.get(citation["id"]),
-                    },
-                    ensure_ascii=False,
-                )
-                + "\n"
-            )
+    review_rows = []
+    for citation in citations:
+        item = by_id.get(citation["id"], {})
+        review_rows.append(
+            {
+                "id": citation["id"],
+                "url": citation["url"],
+                "old": citation["text"],
+                "new": (item.get("candidate") or {}).get("text"),
+                "status": item.get("status"),
+                "label": labels.get(citation["id"]),
+            }
+        )
+    write_ndjson(work_dir / "review.jsonl", review_rows)
 
     return {
         "benchmark": BENCHMARK_ID,

@@ -50,5 +50,5 @@ def _load_encoder() -> Any:
         return None
     try:
         return tiktoken.get_encoding(TIKTOKEN_ENCODING)
-    except Exception:  # tiktoken needs a cached vocabulary; fall back rather than fetch
+    except Exception:  # noqa: BLE001 - tiktoken's vocab load raises network, hash and import errors; the fallback is labeled
         return None

@@ -296,7 +296,7 @@ def _handler(session: ReviewSession) -> type[BaseHTTPRequestHandler]:
         def _json(self, status: int, payload: Any) -> None:
             self._send(status, json.dumps(payload).encode(), "application/json")
 
-        def do_GET(self) -> None:  # noqa: N802
+        def do_GET(self) -> None:
             if not self._local():
                 return self._json(403, {"error": "forbidden host"})
             try:
@@ -318,7 +318,7 @@ def _handler(session: ReviewSession) -> type[BaseHTTPRequestHandler]:
                 return self._json(400, {"error": str(error)})
             return self._json(404, {"error": "not found"})
 
-        def do_POST(self) -> None:  # noqa: N802
+        def do_POST(self) -> None:
             if not self._local() or self.headers.get("Content-Type") != "application/json":
                 return self._json(403, {"error": "forbidden request"})
             if self.path != "/api/grades":

@@ -1020,7 +1020,7 @@ def looks_like_spa(html: bytes, min_body_ratio: float = 0.05) -> bool:
         return False
     try:
         soup = _soup(html)
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:  # noqa: BLE001 - bs4 raises arbitrary errors on hostile markup
         logger.debug("SPA heuristic skipped malformed HTML: %s", err)
         return False
     # Remove scripts/styles before measuring.

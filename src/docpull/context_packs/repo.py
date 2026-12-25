@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import logging
 import re
 
 # repo-pack uses git only as a constrained public GitHub fallback.
@@ -28,6 +29,8 @@ from .typed import (
     write_typed_pack,
 )
 from .typed_models import RepoMetadataArtifact
+
+logger = logging.getLogger(__name__)
 
 REPO_WORKFLOW = "repo-pack"
 DEFAULT_REPO_OUTPUT_DIR = Path("packs/repo")
@@ -210,7 +213,8 @@ def _repo_items_from_github_api(
                 accept="text/plain, text/markdown, application/json, */*",
                 max_bytes=MAX_REPO_TEXT_BYTES,
             )
-        except ValueError:
+        except ValueError as err:
+            logger.warning("Skipping %s/%s file %s: %s", owner, repo, path, err)
             continue
         items.append(
             _file_item(
@@ -526,11 +530,14 @@ def _repo_releases_atom(owner: str, repo: str) -> list[dict[str, Any]]:
     url = f"https://github.com/{owner}/{repo}/releases.atom"
     try:
         response = read_https_text(url, accept="application/atom+xml, application/xml, text/xml")
-    except ValueError:
+    except ValueError as err:
+        # Releases are optional metadata; robots or HTTP refusals are routine here.
+        logger.debug("No releases feed for %s/%s: %s", owner, repo, err)
         return []
     try:
         root = ElementTree.fromstring(response.text)
-    except ElementTree.ParseError:
+    except ElementTree.ParseError as err:
+        logger.warning("Unreadable releases feed %s: %s", url, err)
         return []
     namespace = {"atom": "http://www.w3.org/2005/Atom"}
     releases: list[dict[str, Any]] = []
@@ -558,7 +565,9 @@ def _repo_public_html_metadata(owner: str, repo: str) -> dict[str, Any]:
             accept="text/html, application/xhtml+xml",
             max_bytes=1_500_000,
         )
-    except ValueError:
+    except ValueError as err:
+        # Optional metadata; robots or HTTP refusals on the HTML page are routine.
+        logger.debug("No public HTML metadata for %s/%s: %s", owner, repo, err)
         return {}
     return _parse_repo_html_metadata(response.text, owner=owner, repo=repo)
 
@@ -826,7 +835,8 @@ def _repo_releases(repo_api: str) -> list[dict[str, Any]]:
             accept="application/vnd.github+json, application/json",
             headers={"X-GitHub-Api-Version": "2022-11-28"},
         )
-    except ValueError:
+    except ValueError as err:
+        logger.warning("Could not read releases from %s: %s", repo_api, err)
         return []
     parsed = json.loads(response.text)
     return [item for item in parsed if isinstance(item, dict)] if isinstance(parsed, list) else []

@@ -90,7 +90,7 @@ class UrlValidator:
         """
         try:
             parsed = urlparse(url)
-        except Exception:
+        except ValueError:
             return UrlValidationResult.invalid("Invalid URL format")
 
         if parsed.scheme not in self.allowed_schemes:

@@ -30,6 +30,7 @@ import regex
 import yaml
 
 from .._fileutil import atomic_write_text, file_lock
+from .._jsonutil import read_json
 from ..accounting import default_route_steps
 from ..models.config import ContentFilterConfig, CrawlConfig, DocpullConfig, OutputConfig, ProfileName
 from ..models.schema import MCP_META_SCHEMA_VERSION
@@ -136,11 +137,11 @@ def _cache_fresh(
     expected_profile: str | None = None,
     expected_max_pages: int | None = None,
 ) -> bool:
-    if not meta_path.exists():
-        return False
     try:
-        data = json.loads(meta_path.read_text())
-    except (OSError, json.JSONDecodeError):
+        data = read_json(meta_path, error=ValueError, required=False)
+    except (OSError, ValueError):
+        return False
+    if not isinstance(data, dict):
         return False
     fetched_at = data.get("fetched_at_epoch")
     if not isinstance(fetched_at, (int, float)):
@@ -660,11 +661,9 @@ def list_sources(category: str | None = None) -> ToolResult:
 
 def _read_cache_metadata(meta_path: Path) -> dict[str, Any]:
     """Return parsed cache metadata, or an empty dict on error."""
-    if not meta_path.exists():
-        return {}
     try:
-        data = json.loads(meta_path.read_text())
-    except (OSError, json.JSONDecodeError):
+        data = read_json(meta_path, error=ValueError, required=False, default={})
+    except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
 
@@ -822,10 +821,12 @@ def grep_docs(
                 logger.debug("skip doc file outside library root: %s", file)
                 continue
             try:
-                lines = resolved_file.read_text(errors="replace").splitlines()
+                lines = resolved_file.read_text(errors="replace").split("\n")
             except OSError as err:
                 logger.debug("skip %s: %s", file, err)
                 continue
+            if lines[-1] == "":
+                lines.pop()  # the newline that ends the file starts no line
             matches: list[tuple[int, list[str], str, list[str]]] = []
             for idx, line in enumerate(lines):
                 try:

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import json
 import sys
 import tempfile
 from collections.abc import Callable
@@ -24,6 +23,7 @@ if "--doctor" in sys.argv:
     sys.exit(run_doctor(output_dir=output_dir))
 
 from . import __version__
+from ._jsonutil import read_json
 from .surface import PRUNED_CLI_COMMANDS, format_cli_subcommands
 
 if TYPE_CHECKING:
@@ -128,8 +128,8 @@ def _output_dir_has_records(output_dir: Path) -> bool:
     """Return whether an output directory contains at least one readable record."""
     manifest_path = output_dir / "corpus.manifest.json"
     try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        manifest = read_json(manifest_path, error=ValueError, required=False)
+    except (OSError, ValueError):
         manifest = None
     if isinstance(manifest, dict):
         for key in ("record_count", "document_count", "chunk_count"):
@@ -940,7 +940,7 @@ def run_fetcher(args: argparse.Namespace) -> int:
 
     try:
         config = DocpullConfig(**config_kwargs)
-    except Exception as e:
+    except ValueError as e:  # pydantic.ValidationError is a ValueError
         console.print("[red]Configuration error:[/red] " + escape(str(e)))
         return 1
 
@@ -1187,7 +1187,7 @@ def run_fetcher(args: argparse.Namespace) -> int:
                     console.print("[yellow]No readable pages were fetched; output pack is empty.[/yellow]")
                 return exit_code
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - CLI boundary: any crawl failure is written to the structured result and exits 1
             from .contracts import workflow_failure_from_mapping
 
             failure = workflow_failure_from_mapping(
@@ -1427,7 +1427,7 @@ def run_render_cli(argv: list[str]) -> int:
             screenshot=args.screenshot,
             cookie_env=args.render_cookie_env,
         )
-    except Exception as e:
+    except ValueError as e:  # pydantic.ValidationError is a ValueError
         console.print("[red]Configuration error:[/red] " + escape(str(e)))
         return 1
     budget_limit = effective_budget_limit(
@@ -1505,7 +1505,7 @@ def run_render_cli(argv: list[str]) -> int:
         except RenderError as e:
             console.print("[red]Render failed:[/red] " + escape(str(e)))
             return 1
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - CLI boundary: renderer backends raise arbitrary errors; report and exit 1
             console.print("[red]Error:[/red] " + escape(str(e)))
             return 1
         finally:

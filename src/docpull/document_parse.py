@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any, Literal, NoReturn
 
 from ._jsonutil import first_string as _first_string
+from ._jsonutil import write_json, write_ndjson
 from .conversion.chunking import TokenCounter, chunk_markdown
 from .models.document import DocumentRecord
 from .output_contract import default_rights_state, validate_pack_contract, validation_report_text
@@ -175,13 +176,7 @@ def parse_documents(
             manifest.add_record(record, markdown_path)
 
     documents_path = output_root / "documents.ndjson"
-    documents_path.write_text(
-        "".join(
-            json.dumps(record.model_dump(mode="json", exclude_none=True), ensure_ascii=False) + "\n"
-            for record in records
-        ),
-        encoding="utf-8",
-    )
+    write_ndjson(documents_path, (record.model_dump(mode="json", exclude_none=True) for record in records))
     manifest_path = manifest.finalize()
 
     parse_result = _parse_result_payload(
@@ -199,11 +194,11 @@ def parse_documents(
         },
     )
     result_path = output_root / "parse.result.json"
-    result_path.write_text(json.dumps(parse_result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    write_json(result_path, parse_result)
 
     validation = validate_pack_contract(output_root, level=validate_level)
     parse_result["validation"] = validation
-    result_path.write_text(json.dumps(parse_result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    write_json(result_path, parse_result)
     return parse_result
 
 
@@ -241,10 +236,7 @@ def run_parse_cli(argv: list[str]) -> int:
             result["validation"] = validate_pack_contract(pack_dir, level=validate_level)
             result["prepared_level"] = validate_level
             result_path = pack_dir / "parse.result.json"
-            result_path.write_text(
-                json.dumps(result, indent=2, ensure_ascii=False) + "\n",
-                encoding="utf-8",
-            )
+            write_json(result_path, result)
     except DocumentParseError as err:
         print(f"ERROR: {err}", file=sys.stderr)
         return 1
@@ -401,7 +393,7 @@ def parse_remote_document_bytes(
     with prepared as request:
         command = _remote_worker_command(request)
         # The worker command is constructed internally and never invokes a shell.
-        process = subprocess.Popen(  # noqa: S603  # nosec B603
+        process = subprocess.Popen(  # nosec B603
             command,
             env=_remote_worker_environment(),
             stdin=subprocess.DEVNULL,
@@ -846,7 +838,7 @@ def _parse_pypdf(path: Path) -> tuple[str, dict[str, Any]]:
         pages = list(reader.pages)
     except DocumentParseError:
         raise
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:
         raise DocumentParseError("Malformed or truncated PDF container.", code="malformed") from err
     if not pages:
         raise DocumentParseError("PDF contains no pages.", code="empty")
@@ -931,7 +923,7 @@ def _parse_pdfplumber(path: Path) -> tuple[str, dict[str, Any]]:
     table_count = 0
     try:
         pdf = module.open(str(path))
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:
         raise DocumentParseError("Malformed or truncated PDF container.", code="malformed") from err
     with pdf:
         if not pdf.pages:
@@ -1026,7 +1018,7 @@ def _parse_markitdown(path: Path) -> tuple[str, dict[str, Any]]:
     converter = converter_class()
     try:
         result = converter.convert(str(path))
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:
         raise DocumentParseError(f"MarkItDown failed to parse {path}: {err}") from err
 
     content = _first_string(
@@ -1061,7 +1053,7 @@ def _parse_unstructured(path: Path) -> tuple[str, dict[str, Any]]:
         raise DocumentParseError("Installed unstructured package does not expose partition().")
     try:
         elements = list(partition(filename=str(path)))
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:
         raise DocumentParseError(f"Unstructured failed to parse {path}: {err}") from err
 
     blocks = [str(element).strip() for element in elements if str(element).strip()]

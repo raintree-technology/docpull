@@ -29,6 +29,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from docpull._fileutil import atomic_write_text
+from docpull._jsonutil import read_ndjson, write_json, write_ndjson
+
 DEFAULT_TRANSCRIPT_URL = (
     "https://raw.githubusercontent.com/alastairbudge/leonardo-english-vtt/master/ELFCM174.vtt"
 )
@@ -43,7 +46,8 @@ def _prepare_locked_context_fixture(base: Path) -> Path:
     from docpull.project import add_source, init_project, install_project, sync_project
 
     spec = base / "locked-context.openapi.json"
-    spec.write_text(
+    atomic_write_text(
+        spec,
         json.dumps(
             {
                 "openapi": "3.0.3",
@@ -58,7 +62,6 @@ def _prepare_locked_context_fixture(base: Path) -> Path:
                 },
             }
         ),
-        encoding="utf-8",
     )
     origin = base / "locked-context-origin"
     fresh = base / "locked-context-restored"
@@ -163,7 +166,7 @@ class RealFeatureSmoke:
             "results": [item.__dict__ for item in self.results],
         }
         report = self.base / "real_feature_smoke.report.json"
-        report.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        write_json(report, payload, sort_keys=True, ensure_ascii=True)
         payload["report"] = str(report)
         return payload
 
@@ -217,16 +220,9 @@ class RealFeatureSmoke:
     def _read_ndjson_artifact(self, name: str, path: Path) -> list[dict[str, Any]]:
         if not self._assert_path_nonempty(name + " exists", path):
             return []
-        records: list[dict[str, Any]] = []
         try:
-            for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-                if not line.strip():
-                    continue
-                value = json.loads(line)
-                if not isinstance(value, dict):
-                    raise ValueError(f"line {line_number} is not a JSON object")
-                records.append(value)
-        except (json.JSONDecodeError, ValueError) as err:
+            records: list[dict[str, Any]] = read_ndjson(path)
+        except ValueError as err:
             self._record_check(name + " valid ndjson", False, note=str(err), artifacts=[path])
             return []
         self._record_check(
@@ -339,7 +335,7 @@ class RealFeatureSmoke:
             try:
                 candidate.relative_to(pack_dir.resolve())
             except ValueError:
-                continue
+                continue  # output_path escapes the pack; never read it
             if candidate.exists():
                 records.append({**item, "content": candidate.read_text(encoding="utf-8", errors="replace")})
         return records
@@ -1384,10 +1380,7 @@ class RealFeatureSmoke:
             record["token_count"] = count
         for index, record in enumerate(records, start=1):
             (sources_dir / f"{index:02d}.md").write_text(str(record["content"]), encoding="utf-8")
-        (pack_dir / "documents.ndjson").write_text(
-            "\n".join(json.dumps(record, sort_keys=True) for record in records) + "\n",
-            encoding="utf-8",
-        )
+        write_ndjson(pack_dir / "documents.ndjson", records, sort_keys=True, ensure_ascii=True)
         manifest = {
             "schema_version": 3,
             "output_format": "ndjson",
@@ -1407,34 +1400,28 @@ class RealFeatureSmoke:
                 for index, record in enumerate(records, start=1)
             ],
         }
-        (pack_dir / "corpus.manifest.json").write_text(
-            json.dumps(manifest, indent=2, sort_keys=True) + "\n",
-            encoding="utf-8",
-        )
+        write_json(pack_dir / "corpus.manifest.json", manifest, sort_keys=True, ensure_ascii=True)
         (pack_dir / "sources.md").write_text(
             "# Context Pack Sources\n\n1. [Alpha Search API](https://docs.example.test/alpha/search)\n"
             "2. [Alpha Extract API](https://docs.example.test/alpha/extract)\n",
             encoding="utf-8",
         )
-        (pack_dir / "acquisition.routes.json").write_text(
-            json.dumps(
-                {
-                    "schema_version": 3,
-                    "routes": [
-                        {
-                            "route": "fixture",
-                            "output_format": "ndjson",
-                            "fetched_count": len(records),
-                            "record_count": len(records),
-                        }
-                    ],
-                    "domains": {"docs.example.test": len(records)},
-                },
-                indent=2,
-                sort_keys=True,
-            )
-            + "\n",
-            encoding="utf-8",
+        write_json(
+            pack_dir / "acquisition.routes.json",
+            {
+                "schema_version": 3,
+                "routes": [
+                    {
+                        "route": "fixture",
+                        "output_format": "ndjson",
+                        "fetched_count": len(records),
+                        "record_count": len(records),
+                    }
+                ],
+                "domains": {"docs.example.test": len(records)},
+            },
+            sort_keys=True,
+            ensure_ascii=True,
         )
 
     def _render(self) -> None:

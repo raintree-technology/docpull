@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import heapq
-import json
 import re
 from collections import Counter
 from dataclasses import dataclass, field
@@ -18,9 +17,9 @@ from rich.markup import escape
 
 from ._fileutil import file_sha256
 from ._jsonutil import dict_value as _dict_value
+from ._jsonutil import iter_ndjson, read_json, read_ndjson, read_pack_records
 from ._jsonutil import list_value as _list_value
 from ._jsonutil import optional_int as _optional_int
-from ._jsonutil import read_json, read_ndjson, read_pack_records
 from ._jsonutil import write_json as _write_json
 from .change_events import build_change_events, write_change_events
 from .contracts import canonical_sha256, stable_id
@@ -725,7 +724,7 @@ def run_pack_cli(argv: list[str] | None = None) -> int:
     except (PackToolError, OutputContractError, ProvenanceError) as err:
         console.print("[red]Pack error:[/red] " + escape(str(err)))
         return 1
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:  # noqa: BLE001 - CLI boundary: report any failure and exit 1
         console.print("[red]Pack command failed:[/red] " + escape(str(err)))
         return 1
     return 1
@@ -1928,15 +1927,8 @@ def _intelligence_change_candidates(pack_dir: Path) -> list[dict[str, Any]]:
     if not path.exists():
         return []
     candidates: list[dict[str, Any]] = []
-    for line in path.read_text(encoding="utf-8").split("\n"):
-        if not line.strip():
-            continue
-        try:
-            event = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(event, dict):
-            continue
+    # Lenient: a damaged event line only drops that event from the candidates.
+    for event in iter_ndjson(path, lenient=True):
         classifications = [str(item) for item in event.get("classifications") or []]
         classification = classifications[0] if classifications else "other"
         if classification not in {"pricing", "positioning", "product", "security", "policy", "other"}:

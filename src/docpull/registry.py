@@ -31,6 +31,8 @@ from urllib.parse import urljoin, urlsplit
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from . import __version__
+from ._fileutil import atomic_write_bytes
+from ._jsonutil import read_ndjson
 from .discovery_index import DiscoveryIndexError, _fetch_bytes
 from .project import (
     CRAWL_SOURCE_TYPES,
@@ -38,7 +40,6 @@ from .project import (
     ProjectSource,
     _config_edit_lock,
     _read_context_lock,
-    _read_jsonl,
     _run_dir_for_id,
     find_project_root,
     load_project_config,
@@ -136,7 +137,7 @@ def _locked_pages(root: Path) -> dict[str, dict[str, str]]:
         raise RegistryError(f"No locked run in {root}; run `docpull sync` first")
     _, run_dir = _run_dir_for_id(paths, lock["run_id"])
     pages: dict[str, dict[str, str]] = {}
-    for record in _read_jsonl(run_dir / "documents.jsonl"):
+    for record in read_ndjson(run_dir / "documents.jsonl", error=ProjectError):
         metadata = record.get("metadata")
         source = metadata.get("docpull_project_source") if isinstance(metadata, dict) else None
         url, digest = record.get("url"), record.get("content_hash")
@@ -375,8 +376,7 @@ def install_recipe(recipe: Recipe, root: Path | None = None) -> dict[str, Any]:
     except (ProjectError, ValidationError) as err:
         raise RegistryError(str(err)) from err
     target = _recipe_path(project_root, recipe.name, recipe.version)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(recipe.canonical())
+    atomic_write_bytes(target, recipe.canonical())
     try:
         sync_project(root=project_root)
     except ProjectError as err:
@@ -495,7 +495,7 @@ def run_registry_cli(argv: list[str] | None = None) -> int:
             recipe = export_recipe(Path.cwd(), args.name, args.version, args.description)
             out = args.out or Path(f"{args.name}@{args.version}.json")
             data = recipe.canonical()
-            out.write_bytes(data)
+            atomic_write_bytes(out, data)
             pages = sum(len(pages) for pages in recipe.expected.values())
             print(f"Wrote {out}: {len(recipe.sources)} source(s), {pages} pages")
             print(f"sha256 {hashlib.sha256(data).hexdigest()}")

@@ -132,7 +132,7 @@ class RichMetadataExtractor:
 
         except ImportError:
             logger.warning("extruct not installed, rich metadata extraction disabled")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - extruct raises arbitrary errors on hostile markup
             logger.debug(f"Could not extract rich metadata from {url}: {e}")
 
         return metadata
