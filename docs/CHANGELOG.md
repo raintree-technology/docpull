@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- PDF extras need pypdf 7.2.0 or newer, which fixes excessive memory use from
+  crafted CMap entries (GHSA-vxwm-8m4v-3m2w). The lockfile also moves wcmatch to
+  13.0 (GHSA-5fhc-4v76-7q52) and unstructured to 0.27.40, which allows pypdf 7.
+
 ## [6.12.0] - 2026-12-16
 
 ### Added

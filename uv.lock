@@ -21,9 +21,11 @@ constraints = [
     { name = "multidict", specifier = ">=6.9.1" },
     { name = "soupsieve", specifier = ">=4.0.0" },
     { name = "virtualenv", specifier = ">=21.14.9" },
-    { name = "wcmatch", specifier = ">=11.2" },
 ]
-overrides = [{ name = "filelock", specifier = ">=4.2.1" }]
+overrides = [
+    { name = "filelock", specifier = ">=4.2.1" },
+    { name = "wcmatch", specifier = ">=13.0" },
+]
 
 [[package]]
 name = "accelerate"
@@ -1369,8 +1371,8 @@ all = [
     { name = "aiohttp-socks" },
     { name = "cryptography" },
     { name = "e2b" },
-    { name = "fastembed", version = "0.9.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.14' or (python_full_version < '3.12' and sys_platform == 'win32') or (python_full_version == '3.13.*' and sys_platform == 'win32')" },
-    { name = "fastembed", version = "0.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.12.*' or (python_full_version < '3.12' and sys_platform != 'win32') or (python_full_version == '3.13.*' and sys_platform != 'win32')" },
+    { name = "fastembed", version = "0.9.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.14' or (python_full_version < '3.12' or python_full_version == '3.13.*') and sys_platform == 'win32'" },
+    { name = "fastembed", version = "0.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.12.*' or (python_full_version < '3.12' or python_full_version == '3.13.*') and sys_platform != 'win32'" },
     { name = "markitdown", extra = ["docx", "pdf"] },
     { name = "mcp" },
     { name = "pdfplumber" },
@@ -1463,8 +1465,8 @@ unstructured = [
     { name = "unstructured", extra = ["all-docs"], marker = "python_full_version < '3.14'" },
 ]
 vectors = [
-    { name = "fastembed", version = "0.9.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.14' or (python_full_version < '3.12' and sys_platform == 'win32') or (python_full_version == '3.13.*' and sys_platform == 'win32')" },
-    { name = "fastembed", version = "0.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.12.*' or (python_full_version < '3.12' and sys_platform != 'win32') or (python_full_version == '3.13.*' and sys_platform != 'win32')" },
+    { name = "fastembed", version = "0.9.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.14' or (python_full_version < '3.12' or python_full_version == '3.13.*') and sys_platform == 'win32'" },
+    { name = "fastembed", version = "0.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.12.*' or (python_full_version < '3.12' or python_full_version == '3.13.*') and sys_platform != 'win32'" },
     { name = "sqlite-vec" },
 ]
 
@@ -1508,12 +1510,12 @@ requires-dist = [
     { name = "pydantic-settings", marker = "extra == 'mcp'", specifier = ">=2.14.2" },
     { name = "pyjwt", marker = "extra == 'all'", specifier = ">=2.15.1" },
     { name = "pyjwt", marker = "extra == 'mcp'", specifier = ">=2.15.1" },
-    { name = "pypdf", marker = "extra == 'all'", specifier = ">=6.21.1" },
-    { name = "pypdf", marker = "extra == 'markitdown'", specifier = ">=6.21.1" },
-    { name = "pypdf", marker = "extra == 'parse'", specifier = ">=6.21.1" },
-    { name = "pypdf", marker = "extra == 'pdf'", specifier = ">=6.21.1" },
-    { name = "pypdf", marker = "extra == 'tables'", specifier = ">=6.21.1" },
-    { name = "pypdf", marker = "extra == 'unstructured'", specifier = ">=6.21.1" },
+    { name = "pypdf", marker = "extra == 'all'", specifier = ">=7.2.0" },
+    { name = "pypdf", marker = "extra == 'markitdown'", specifier = ">=7.2.0" },
+    { name = "pypdf", marker = "extra == 'parse'", specifier = ">=7.2.0" },
+    { name = "pypdf", marker = "extra == 'pdf'", specifier = ">=7.2.0" },
+    { name = "pypdf", marker = "extra == 'tables'", specifier = ">=7.2.0" },
+    { name = "pypdf", marker = "extra == 'unstructured'", specifier = ">=7.2.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=7.0.0" },
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.21.0" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=4.0.0" },
@@ -3169,7 +3171,7 @@ name = "matplotlib"
 version = "3.11.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "contourpy", version = "1.3.3", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' and sys_platform != 'win32') or (python_full_version >= '3.14' and sys_platform != 'win32')" },
+    { name = "contourpy", version = "1.3.3", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' or python_full_version >= '3.14') and sys_platform != 'win32'" },
     { name = "contourpy", version = "1.4.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' and python_full_version < '3.14') or sys_platform == 'win32'" },
     { name = "cycler" },
     { name = "fonttools" },
@@ -5018,7 +5020,7 @@ name = "protobuf-py"
 version = "0.6.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "protobuf-py-ext", marker = "(platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin') or (platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux') or (platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux') or (platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32') or (platform_machine == 'ARM64' and platform_python_implementation == 'CPython' and sys_platform == 'win32')" },
+    { name = "protobuf-py-ext", marker = "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin' or (platform_machine == 'aarch64' or platform_machine == 'x86_64') and platform_python_implementation == 'CPython' and sys_platform == 'linux' or (platform_machine == 'AMD64' or platform_machine == 'ARM64') and platform_python_implementation == 'CPython' and sys_platform == 'win32'" },
     { name = "typing-extensions" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/71/2a/6a08d3a3ddbfd745f987c5ff22129a979ea74319fbfe5b9d59c7a6730d25/protobuf_py-0.6.0.tar.gz", hash = "sha256:be6b8d84ba54380ca5e5e50f20e4dd42df81c845cf9dc8c021f147d8c516b341", size = 161533, upload-time = "2026-09-30T06:45:41.388Z" }
@@ -5440,11 +5442,11 @@ wheels = [
 
 [[package]]
 name = "pypdf"
-version = "6.21.4"
+version = "7.3.1"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/1e/e1/ec8f4d155c997c45917153a5521e60d6ee6389d68abdcbc8e44e564caffc/pypdf-6.21.4.tar.gz", hash = "sha256:c8817e3f888d47a087872ded69812c1ef30cacb871d6e053e0c00bbaf0bc2163", size = 7109255, upload-time = "2026-10-28T17:00:54.81Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e5/d0/f3a47dbd3f5b0cb678f4b58f0ee38e44eb168b0a9f0e1b462fa946be5a43/pypdf-7.3.1.tar.gz", hash = "sha256:b4ff1c72c540a8491e7bab197e34eb4f21db5d92e4c962a66b1cf4abf336e234", size = 7289174, upload-time = "2026-12-08T10:34:01.965Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3f/4b/77e8ad4ac42c9d93600f40541a50e9feb3a61d2bbee2d76f659346072051/pypdf-6.21.4-py3-none-any.whl", hash = "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c", size = 410430, upload-time = "2026-10-28T17:00:53.146Z" },
+    { url = "https://files.pythonhosted.org/packages/0c/27/855f823c6d03844599493065fe6128070150f623bd009eb1cb6c5aa9f7b3/pypdf-7.3.1-py3-none-any.whl", hash = "sha256:2068a8b29c28e498eb1c1fe531c53ef8f9be323252cb42fb9b3d1d3190ea91c3", size = 437077, upload-time = "2026-12-08T10:34:00.251Z" },
 ]
 
 [[package]]
@@ -7290,10 +7292,11 @@ wheels = [
 
 [[package]]
 name = "unstructured"
-version = "0.24.1"
+version = "0.27.40"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "beautifulsoup4" },
+    { name = "certifi" },
     { name = "charset-normalizer" },
     { name = "emoji" },
     { name = "filelock" },
@@ -7318,9 +7321,9 @@ dependencies = [
     { name = "unstructured-client" },
     { name = "wrapt" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/09/bf/b912a60c8523980e10639c36af3fc3053949df090e7f35924864659949c0/unstructured-0.24.1.tar.gz", hash = "sha256:e895794f2adea4bc7bb1fb394c575cecea3a5441ed39b4777eb7fb12c0720745", size = 1542546, upload-time = "2026-07-11T23:53:35.604Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/6a/35/e6233f4f35dae45823fff22456a96cf038c9769a8810c6748285463334f2/unstructured-0.27.40.tar.gz", hash = "sha256:9a706cbe79344e44b240390b32f93fac98dbf500ee6678a7d6d80c87ed577b43", size = 1646552, upload-time = "2026-12-20T19:57:47.751Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a8/5b/891e3dd018dd9d1032707d3bcc406bdbfaad7ef153f8055d988279c3a390/unstructured-0.24.1-py3-none-any.whl", hash = "sha256:1744bf99dec2e07df80f9ba1fa5160be41778c76b021174be44a0235e7284adf", size = 1601417, upload-time = "2026-07-11T23:53:33.634Z" },
+    { url = "https://files.pythonhosted.org/packages/e6/2d/b550e06d4368a9a21a2d3d56fe8401f3a2d93385309e6f6339f121c03107/unstructured-0.27.40-py3-none-any.whl", hash = "sha256:f24d844ee674b3b4229f172417b260929cbd5fd93392744595386e14c9dcaa22", size = 1708326, upload-time = "2026-12-20T19:57:45.808Z" },
 ]
 
 [package.optional-dependencies]
@@ -7328,8 +7331,6 @@ all-docs = [
     { name = "google-cloud-vision" },
     { name = "markdown" },
     { name = "msoffcrypto-tool" },
-    { name = "networkx", version = "3.6.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12' or python_full_version >= '3.14'" },
-    { name = "networkx", version = "3.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12' and python_full_version < '3.14'" },
     { name = "openai-whisper" },
     { name = "openpyxl" },
     { name = "pandas" },
@@ -7380,7 +7381,7 @@ dependencies = [
     { name = "pdfminer-six" },
     { name = "pypdfium2" },
     { name = "rapidfuzz" },
-    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' and sys_platform != 'win32') or (python_full_version >= '3.14' and sys_platform != 'win32')" },
+    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' or python_full_version >= '3.14') and sys_platform != 'win32'" },
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' and python_full_version < '3.14') or sys_platform == 'win32'" },
     { name = "timm" },
     { name = "torch" },
@@ -7477,14 +7478,14 @@ wheels = [
 
 [[package]]
 name = "wcmatch"
-version = "11.2"
+version = "13.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "bracex" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/bd/07/b7a9162a804bc0f7d03fe84c93e374d3e1c4d828043d5f9b797f7d4e30e0/wcmatch-11.2.tar.gz", hash = "sha256:1605bde546fbde4c063628c7d89eda486909fd4337e51d73a873987fbcb2554c", size = 134939, upload-time = "2026-10-22T00:37:57.622Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5c/95/a3da8f664ecc0700479de06a9e32178e53bd2c1166e77bf7d19fd43c4c89/wcmatch-13.0.tar.gz", hash = "sha256:ca57423a80aed39b7fb7f8b5def379df1eeab7b7a9c413e34f5a45c8a119e70c", size = 189360, upload-time = "2026-12-01T15:24:00.979Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/34/96/b6cebd4bd75320743a291fed494c79f07c01b58fa9b187d12aeb5110f002/wcmatch-11.2-py3-none-any.whl", hash = "sha256:952bab83c75c233836007a69550a3a8753cf06964c1eb3b84ff11ad5bff1c272", size = 44361, upload-time = "2026-10-22T00:37:56.293Z" },
+    { url = "https://files.pythonhosted.org/packages/71/05/d987383e0da4b35e9c17010d616ef8fd978c462874cbed0c6795e198b6a6/wcmatch-13.0-py3-none-any.whl", hash = "sha256:361b2da2edc9bc70dc0ca2ac4b7c5b7d2739f922b6e340e711a53dfdd3f89822", size = 57413, upload-time = "2026-12-01T15:23:59.885Z" },
 ]
 
 [[package]]
