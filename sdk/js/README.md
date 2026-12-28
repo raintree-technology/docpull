@@ -71,7 +71,7 @@ exit rejects with a `DocpullCliError` that carries `exitCode` and `stderr`.
 
 ## Compatibility and boundaries
 
-- Runs on Node 20+ and Bun.
+- Runs on Node 26 and Bun.
 - Reads the v3 pack contract and preserves unknown fields as metadata.
 - Pack reads are local. `fetchToPack` requires a compatible `docpull` CLI on
   `PATH` and can make the network requests requested by that command.
