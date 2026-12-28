@@ -20,7 +20,7 @@ context later.
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![PyPI version](https://img.shields.io/pypi/v/docpull.svg?label=package)](https://pypi.org/project/docpull/)
-[![License: MIT](https://img.shields.io/github/license/raintree-technology/docpull)](LICENSE)
+[![License: MIT](https://img.shields.io/github/license/raintree-technology/docpull)](https://github.com/raintree-technology/docpull/blob/main/LICENSE)
 
 <!-- mcp-name: io.github.raintree-technology/docpull -->
 
@@ -52,10 +52,10 @@ paper (`doi:` or arXiv), a feed, an OpenAPI spec, or a PDF.
 `docpull --help` lists the core and pack commands. `docpull help --all` lists every
 command, and `docpull help <command>` shows its options. No account or paid API is
 required: fetching, discovery, extraction, indexing, diffs, and queries run locally.
-See [Query locked context](docs/context-dependencies.md#query-locked-context) for
+See [Query locked context](https://github.com/raintree-technology/docpull/blob/main/docs/context-dependencies.md#query-locked-context) for
 budget semantics and queries across projects.
 
-![DocPull project diff showing changed pages, local semantic categories, and zero failed URLs](docs/launch-assets/docpull-project-diff-demo.png)
+![DocPull project diff showing changed pages, local semantic categories, and zero failed URLs](https://raw.githubusercontent.com/raintree-technology/docpull/main/docs/launch-assets/docpull-project-diff-demo.png)
 
 ## MCP setup
 
@@ -93,7 +93,7 @@ With `docpull[provenance]` installed, DocPull checks the registry index against
 the built-in signing key and refuses an index that does not verify. On 6.11, set
 `DOCPULL_REGISTRY_PUBLIC_KEY=k2wv0zPUlj88D66zXXQD86Knnt66MoJN2ztFitdDg00=` instead.
 
-Packs rebuild daily from [`registry/catalog.yaml`](registry/catalog.yaml); a new
+Packs rebuild daily from [`registry/catalog.yaml`](https://github.com/raintree-technology/docpull/blob/main/registry/catalog.yaml); a new
 version appears only when the pages changed.
 
 ## GitHub Action
@@ -112,7 +112,7 @@ steps:
       args: --citations evidence/answers.json
 ```
 
-See [Context CI](docs/context-ci.md#github-actions) for inputs and outputs.
+See [Context CI](https://github.com/raintree-technology/docpull/blob/main/docs/context-ci.md#github-actions) for inputs and outputs.
 
 ## Why use DocPull
 
@@ -122,9 +122,9 @@ See [Context CI](docs/context-ci.md#github-actions) for inputs and outputs.
   policies, feeds, repositories, packages, standards, and local documents.
 - **Catch stale citations.** `docpull impact` marks each saved citation valid, stale,
   contradicted, or broken; on a controlled
-  [benchmark](bench/results/stale-citations/REPORT.md) it caught every changed
+  [benchmark](https://github.com/raintree-technology/docpull/blob/main/bench/results/stale-citations/REPORT.md) it caught every changed
   fact that a cache-only agent would have kept serving. On
-  [real page histories](bench/results/stale-citations-wayback/REPORT.md) from the
+  [real page histories](https://github.com/raintree-technology/docpull/blob/main/bench/results/stale-citations-wayback/REPORT.md) from the
   Internet Archive it flagged half as many passages as page hashing, at 94% recall
   (labels from a model-reviewed sample).
 - **Keep web text from steering agents.** Query results withhold passages that
@@ -163,16 +163,16 @@ exits non-zero when a hard gate fails.
 
 | Surface | Use it for | Start here |
 | --- | --- | --- |
-| CLI | Fetch, sync, diff, validate, and export | [`docs/cli-recipes.md`](docs/cli-recipes.md) |
-| Python SDK | Embed acquisition in Python applications | [`docs/surface-contract.md`](docs/surface-contract.md) |
+| CLI | Fetch, sync, diff, validate, and export | [`docs/cli-recipes.md`](https://github.com/raintree-technology/docpull/blob/main/docs/cli-recipes.md) |
+| Python SDK | Embed acquisition in Python applications | [`docs/surface-contract.md`](https://github.com/raintree-technology/docpull/blob/main/docs/surface-contract.md) |
 | MCP server | Give local agent clients source tools | [MCP server](#mcp-server) |
-| TypeScript SDK | Read local packs and invoke the CLI from Node or Bun | [`sdk/js/README.md`](sdk/js/README.md) |
-| Agent plugin | Install the supported MCP workflow in an agent client | [`plugin/README.md`](plugin/README.md) |
+| TypeScript SDK | Read local packs and invoke the CLI from Node or Bun | [`sdk/js/README.md`](https://github.com/raintree-technology/docpull/blob/main/sdk/js/README.md) |
+| Agent plugin | Install the supported MCP workflow in an agent client | [`plugin/README.md`](https://github.com/raintree-technology/docpull/blob/main/plugin/README.md) |
 
 Common source shapes include static and server-rendered websites, OpenAPI documents,
 feeds, papers, public GitHub repositories, npm and PyPI packages, standards, datasets,
 transcripts, Wikimedia pages, product and policy pages, and local PDF or office files.
-See [context-pack workflows](docs/context-packs.md) for the complete surface.
+See [context-pack workflows](https://github.com/raintree-technology/docpull/blob/main/docs/context-packs.md) for the complete surface.
 
 ## MCP server
 
@@ -217,21 +217,21 @@ values in project artifacts.
 
 Security defaults include HTTPS-only fetching, robots.txt compliance, SSRF and DNS
 rebinding protections, redirect guards, XXE protection, and path-traversal checks. Read
-the [web-source boundary](docs/scraping-boundary.md), [security posture](docs/compliance.md),
-and [evidence-engine decision](docs/adr/0001-evidence-acquisition-engine.md) before
+the [web-source boundary](https://github.com/raintree-technology/docpull/blob/main/docs/scraping-boundary.md), [security posture](https://github.com/raintree-technology/docpull/blob/main/docs/compliance.md),
+and [evidence-engine decision](https://github.com/raintree-technology/docpull/blob/main/docs/adr/0001-evidence-acquisition-engine.md) before
 extending acquisition behavior.
 
 ## Documentation and evidence
 
-- [CLI recipes](docs/cli-recipes.md) — Common commands and advanced workflows.
-- [Context dependencies](docs/context-dependencies.md) — Project and lockfile model.
-- [Context Pack Contract v3](docs/context-pack-contract-v3.md) — Artifact levels and compatibility.
-- [Public contracts](docs/contracts.md) — Schemas and versioning rules.
-- [Alternatives](docs/alternatives.md) — Browser automation and hosted extraction tradeoffs.
-- [JavaScript SDK and loaders](docs/sdk-js.md) — TypeScript client and LangChain/LlamaIndex loaders.
-- [Dependency security](docs/dependency-security.md) — Locked dependency sets and optional parser support.
-- [Evaluation lab](bench/docs/index.md) — Reproducible methods, results, and claim boundaries.
-- [Changelog](docs/CHANGELOG.md) — Release history.
+- [CLI recipes](https://github.com/raintree-technology/docpull/blob/main/docs/cli-recipes.md) — Common commands and advanced workflows.
+- [Context dependencies](https://github.com/raintree-technology/docpull/blob/main/docs/context-dependencies.md) — Project and lockfile model.
+- [Context Pack Contract v3](https://github.com/raintree-technology/docpull/blob/main/docs/context-pack-contract-v3.md) — Artifact levels and compatibility.
+- [Public contracts](https://github.com/raintree-technology/docpull/blob/main/docs/contracts.md) — Schemas and versioning rules.
+- [Alternatives](https://github.com/raintree-technology/docpull/blob/main/docs/alternatives.md) — Browser automation and hosted extraction tradeoffs.
+- [JavaScript SDK and loaders](https://github.com/raintree-technology/docpull/blob/main/docs/sdk-js.md) — TypeScript client and LangChain/LlamaIndex loaders.
+- [Dependency security](https://github.com/raintree-technology/docpull/blob/main/docs/dependency-security.md) — Locked dependency sets and optional parser support.
+- [Evaluation lab](https://github.com/raintree-technology/docpull/blob/main/bench/docs/index.md) — Reproducible methods, results, and claim boundaries.
+- [Changelog](https://github.com/raintree-technology/docpull/blob/main/docs/CHANGELOG.md) — Release history.
 
 ## Raintree open-source system
 
@@ -246,14 +246,11 @@ release cycle.
 | [HIG Doctor](https://github.com/raintree-technology/hig-doctor) | Audits interface source and provides HIG guidance. |
 | [PolicyStrata](https://github.com/raintree-technology/policystrata) | Tests cross-layer policy behavior. |
 
-See the [Raintree open-source portfolio](https://raintree.technology/portfolio#open-source)
+See the [Raintree open-source portfolio](https://raintree.technology/tools)
 for current lifecycle and distribution links.
-
-Raintree also builds [BetterOff](https://betteroff.finance/github), which keeps a household's
-spending, investments, assets, debts, and net worth in one current record.
 
 ## Project policies
 
-[Contributing](.github/CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security](.github/SECURITY.md) ·
-[Metrics and evidence limits](METRICS.md) · [Source repository](https://github.com/raintree-technology/docpull) ·
-[MIT License](LICENSE)
+[Contributing](https://github.com/raintree-technology/docpull/blob/main/.github/CONTRIBUTING.md) · [Code of Conduct](https://github.com/raintree-technology/docpull/blob/main/CODE_OF_CONDUCT.md) · [Security](https://github.com/raintree-technology/docpull/blob/main/.github/SECURITY.md) ·
+[Metrics and evidence limits](https://github.com/raintree-technology/docpull/blob/main/METRICS.md) · [Source repository](https://github.com/raintree-technology/docpull) ·
+[MIT License](https://github.com/raintree-technology/docpull/blob/main/LICENSE)
